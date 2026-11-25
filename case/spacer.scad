@@ -29,7 +29,7 @@ module spacer_round() {
     rotate([0, 90, 0])
     difference(){
         cylinder(h=15, r=5);
-        cylinder(h=15, r=2);
+        cylinder(h=15, r=2.25);
     };
 }
 
