@@ -100,7 +100,7 @@ module shell_bottom() {
     translate([xmax-21.5,35+118,0])
         foot_big(3, 22);
         
-    translate([xmax/2-15, 5, thick*2])
+    translate([xmax/2-15, 5, thick])
         linear_extrude(1)
         text("front", 8, "Arial:style=Bold"  );
 }
