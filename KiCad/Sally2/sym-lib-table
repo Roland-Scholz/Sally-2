@@ -1,7 +1,0 @@
-(sym_lib_table
-  (version 7)
-  (lib (name "sergej")(type "Legacy")(uri "C:/github/Sally-2/KiCad/my_kicad_library-master/library/my_components.lib")(options "")(descr ""))
-  (lib (name "SIOSocket")(type "Legacy")(uri "C:/github/Sally-2/KiCad/atari-sio-connector-master/Atari.lib")(options "")(descr ""))
-  (lib (name "AtariXL")(type "KiCad")(uri "C:/github/Sally-2/KiCad/atari-sio-connector-master/Atari.kicad_sym")(options "")(descr ""))
-  (lib (name "STE")(type "Legacy")(uri "C:/github/Sally-2/KiCad/my_kicad_library-master/library/my_components.lib")(options "")(descr ""))
-)

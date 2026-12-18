@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "Sally2") (type "KiCad") (uri "${KIPRJMOD}/Sally2.pretty") (options "") (descr ""))
+)
