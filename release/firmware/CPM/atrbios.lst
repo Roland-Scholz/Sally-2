@@ -1,0 +1,1996 @@
+   1:				;********************************************************
+   2:				;*							*
+   3:				;*	CP/M Bios for Software Publisher's ATR8000	*
+   4:				;*	     copyright (c) 1984 by SWP Inc.		*
+   5:				;*							*
+   6:				;*	last revision:  27-April-84			*
+   7:				;*							*
+   8:				;********************************************************
+   9:				;
+  10:					ASEG
+  11:				;
+  12:				;
+  13:     -	D400          	BASE	EQU	0D400H  	;assemble equate for 'base'
+  14:				;
+  15:     -	0000          		IF	BASE LT 3400H
+  17:					ENDIF
+  18:				;
+  19:     -	D400          	CCP	EQU	0000H+BASE	;start of console command processor
+  20:     -	DC00          	BDOS	EQU	0800H+BASE	;start of resident disk os module
+  21:     -	EA00          	CBIOS	EQU	1600H+BASE	;start of custom bios
+  22:					
+  23:     -	0003          	IOBYTE	EQU	0003H		;intel configuration byte
+  24:     -	0040          	IOCB	EQU	0040H		;9 byte disk i/o control block
+  25:     -	0049          	IDBUFF	EQU	0049H		;6 byte buffer for read-id
+  26:     -	0100          	TPA	EQU	0100H		;start of transient program area
+  27:     -	F000          	MONITOR	EQU	0F000H		;entrys into system monitor
+  28:     -	F00F          	DISKDVR	EQU	MONITOR+15
+  29:     -	F700          	OVRLAY	EQU	0F700H		;ovrlay area for printer/comm drivers
+  30:     -	F880          	SCRATCH	EQU	0F880H		;ram area for bios/cpm buffers
+  31:     -	FF00          	SYSRAM	EQU	0FF00H		;start of monitor ram page
+  32:     -	FF10          	CTCVEC	EQU	SYSRAM+16	;interrupt vectors for ctc here
+  33:				;
+  34:				;
+  35:				;	... declare global variables ...
+  36:				;
+  37:					GLOBAL	RATEA,RATEB,RATEC,RATED
+  38:					GLOBAL	IIOBYT
+  39:					GLOBAL	IBAUD
+  40:					GLOBAL	TXMASK
+  41:					GLOBAL	SECTAB
+  42:					GLOBAL	DD8IN,SD8IN,DD5IN,SD5IN
+  43:					GLOBAL	NTRKSA,NTRKSB,NTRKSC,NTRKSD
+  44:					GLOBAL	SIXTAB,FIVTAB
+  45:					GLOBAL	ONEDSK                       
+  46:					GLOBAL	XONXOF
+  47:					GLOBAL	PRINTER
+  48:				;
+  49:				;
+  50:				;	.. i/o port equates ..
+  51:				;
+  52:     -	0020          	CENTRON	EQU	20H		;printer output/inputs
+  53:     -	0030          	LATCH	EQU	30H		;drive control latch
+  54:     -	0040          	WD179X	EQU	40H		;wd type disk controller
+  55:				;
+  56:     -	0050          	SERIN	EQU	50H		;rs232 serial input
+  57:				;
+  58:     -	0050          	ATROUT	EQU	50H		;atari serial output
+  59:     -	0051          	SEROUT	EQU	51H		;rs232 serial output
+  60:				
+  61:     -	0052          	BANKSW	EQU	52H		;rom bankswitch bit
+  62:     -	0053          	STROBE	EQU	53H		;printer strobe
+  63:     -	0054          	INDXSET	EQU	54H		;index control flop set
+  64:     -	0055          	DTR	EQU	55H		;dtr output control
+  65:     -	0056          	INDXCLR	EQU	56H		;index control flop clear
+  66:     -	0057          	CDMUX	EQU	57H		;atari cmd/data mux control
+  67:				;
+  68:     -	0070          	ATARI	EQU	70H		;atari input bits port
+  69:     -	0080          	CTC0	EQU	80H		;zilog counter/timer
+  70:     -	0081          	CTC1	EQU	81H
+  71:     -	0082          	CTC2	EQU	82H
+  72:     -	0083          	CTC3	EQU	83H
+  73:				;
+  74:				;
+  75:				;
+  76:				;	... data structure for disk i/o control block ...
+  77:				;
+  78:     -	0000          	DSKOP	EQU	0		;disk operation code
+  79:     -	0001          	DSKDRV	EQU	1		;drive#
+  80:     -	0002          	DSKTRK	EQU	2		;track#
+  81:     -	0003          	DSKSEC	EQU	3		;sector#
+  82:     -	0004          	DSKPTR	EQU	4		;read/write pointer
+  83:     -	0006          	DSKAUX	EQU	6		;auxilliary param bytes
+  84:     -	0008          	DSKSTS	EQU	8		;operation completion status
+  85:				;
+  86:				;
+  87:				;	... disk driver operation code definitions ...
+  88:				;
+  89:     -	0000          	TSTRDY	EQU	0		;select drive and test ready
+  90:     -	0001          	GETSEC	EQU	1		;read sector
+  91:     -	0002          	PUTSEC	EQU	2		;write sector
+  92:     -	0003          	GETID	EQU	3		;read id mark
+  93:				;
+  94:				;
+  95:				;
+  96:				;
+  97:				;
+  98:				;	... one sector loader for cp/m cold boot ...
+  99:				;
+ 100:				;
+ 101:     -	0100          		ORG	TPA
+ 102:     -	0080          		.PHASE	0080H
+ 103:				;
+ 104:     -	0080          	ONESECT:
+ 105:    0+10	0080  318000  		LD	SP,ONESECT	;put stack just below here
+ 106:   10+14	0083  DD21F300		LD	IX,COLDCB	;point to iocb for cold boot
+ 107:   24+7	0087  060E    		LD	B,14
+ 108:   31+11	0089  C5      	ONESC2:	PUSH	BC
+ 109:   42+17	008A  CD0FF0  		CALL	DISKDVR		;read 512 byte sector from track zero
+ 110:   59+10	008D  C1      		POP	BC
+ 111:   69+13	008E  3AFB00  		LD	A,(COLDCB+DSKSTS)
+ 112:   82+4	0091  B7      		OR	A
+ 113:   86+7+5	0092  2026    		JR	NZ,BERROR	;exit boot loop if disk error
+ 114:   93+13	0094  3AF600  		LD	A,(COLDCB+DSKSEC)
+ 115:  106+4	0097  3C      		INC	A
+ 116:  110+7	0098  FE0B    		CP	11		;check for sector# > 10
+ 117:  117+7+5	009A  3805    		JR	C,ONESC3
+ 118:  124+7	009C  3E01    		LD	A,1
+ 119:  131+13	009E  32F500  		LD	(COLDCB+DSKTRK),A
+ 120:  144+13	00A1  32F600  	ONESC3:	LD	(COLDCB+DSKSEC),A
+ 121:  157+10	00A4  21F800  		LD	HL,COLDCB+DSKPTR+1
+ 122:  167+11	00A7  34      		INC	(HL)
+ 123:  178+11	00A8  34      		INC	(HL)
+ 124:  189+8+5	00A9  10DE    		DJNZ	ONESC2		;read tk0/sec2..9 and tk1/sec1..6
+ 125:  197+10	00AB  2100F7  		LD	HL,OVRLAY
+ 126:  207+16	00AE  22F700  		LD	(COLDCB+DSKPTR),HL
+ 127:  223+17	00B1  CD0FF0  		CALL	DISKDVR		;read tk1/sec7 into overlay buffer
+ 128:  240+13	00B4  3AFB00  		LD	A,(COLDCB+DSKSTS)
+ 129:  253+4	00B7  B7      		OR	A
+ 130:  257+7+5	00B8  2810    		JR	Z,ONESC4	;execute cp/m coldstart if ok
+ 131:				
+ 132:  264+7	00BA  3E21    	BERROR:	LD	A,'!'
+ 133:  271+17	00BC  CD0CF0  		CALL	MONITOR+12
+ 134:  288+10	00BF  210000  		LD	HL,0
+ 135:  298+6	00C2  2B      	BERR2:	DEC	HL
+ 136:  304+4	00C3  7C      		LD	A,H
+ 137:  308+4	00C4  B5      		OR	L
+ 138:  312+7+5	00C5  20FB    		JR	NZ,BERR2
+ 139:  319+10	00C7  C303F0  		JP	MONITOR+3	;then jump back to monitor
+ 140:				;
+ 141:				;	arrive here if system loads successfully
+ 142:				;
+ 143:  329+10	00CA  2100FD  	ONESC4:	LD	HL,DPHTAB
+ 144:  339+10	00CD  3600    		LD	(HL),0
+ 145:  349+10	00CF  1101FD  		LD	DE,DPHTAB+1
+ 146:  359+10	00D2  01A900  		LD	BC,FREEMEM-DPHTAB-1
+ 147:  369+16+5	00D5  EDB0    		LDIR			;zero-out scratch memory for bios
+ 148:				
+ 149:  385+10	00D7  119CEC  		LD	DE,NTRKSA
+ 150:  395+10	00DA  2123FD  		LD	HL,DPHTAB+NTRACKS
+ 151:  405+7	00DD  1A      	ONESC5:	LD	A,(DE)
+ 152:  412+7	00DE  E67F    		AND	01111111B
+ 153:  419+7	00E0  77      		LD	(HL),A		;store default value for 'ntracks'
+ 154:  426+6	00E1  23      		INC	HL
+ 155:  432+7	00E2  1A      		LD	A,(DE)
+ 156:  439+7	00E3  E680    		AND	10000000B
+ 157:  446+7	00E5  77      		LD	(HL),A		;set value for bit 7 of 'flags'
+ 158:  453+10	00E6  012400  		LD	BC,DPHLEN-1
+ 159:  463+11	00E9  09      		ADD	HL,BC
+ 160:  474+6	00EA  13      		INC	DE
+ 161:  480+4	00EB  7B      		LD	A,E
+ 162:  484+7	00EC  FEA0    		CP	LOW (NTRKSA+4)
+ 163:  491+7+5	00EE  20ED    		JR	NZ,ONESC5
+ 164:				
+ 165:  498+10	00F0  C300EA  		JP	CBIOS
+ 166:				;
+ 167:				;
+ 168:				;
+ 169:     -	00F3  01      	COLDCB:	DEFB	GETSEC		;disk i/o control block for loader
+ 170:     -	00F4  00      		DEFB	0
+ 171:     -	00F5  00      		DEFB	0
+ 172:     -	00F6  02      		DEFB	2
+ 173:     -	00F7  00D4    		DEFW	CCP
+ 174:     -	00F9  0002    		DEFW	512
+ 175:     -	00FB  00      		DEFB	0
+ 176:				;
+ 177:				;
+ 178:     -	017C          		.DEPHASE
+ 179:				;
+ 180:				;
+ 181:				;
+ 182:				;
+ 183:     -	0180          		ORG	TPA+128
+ 184:     -	EA00          		.PHASE	CBIOS
+ 185:				;
+ 186:				;	... cbios jump table ...
+ 187:				;
+ 188:  508+10	EA00  C359EA  		JP	BOOT		;standard jump table to
+ 189:  518+10	EA03  C391EA  		JP	WBOOT		;the subroutines of cbios
+ 190:  528+10	EA06  C300F7  		JP	OVRLAY+0
+ 191:  538+10	EA09  C303F7  	IVEC:	JP	OVRLAY+3
+ 192:  548+10	EA0C  C306F7  	OVEC:	JP	OVRLAY+6
+ 193:  558+10	EA0F  C3C0EF  	LVEC:	JP	LIST
+ 194:  568+10	EA12  C312F7  		JP	OVRLAY+18	;comm output is punch
+ 195:  578+10	EA15  C30FF7  		JP	OVRLAY+15	;comm input is reader
+ 196:  588+10	EA18  C318EB  		JP	HOME
+ 197:  598+10	EA1B  C338EA  		JP	SELENTRY	;do 'seldisk' with ix save
+ 198:  608+10	EA1E  C31AEB  		JP	SETTRACK
+ 199:  618+10	EA21  C31FEB  		JP	SETSECT
+ 200:  628+10	EA24  C324EB  		JP	SETDMA
+ 201:  638+10	EA27  C33DEA  		JP	RDENTRY		;do 'readdb' with ix save
+ 202:  648+10	EA2A  C342EA  		JP	WRTENTRY	;do 'writedb' with ix save
+ 203:  658+10	EA2D  C316EB  		JP	DUMMY
+ 204:  668+10	EA30  C329EB  		JP	SECTRAN
+ 205:				;
+ 206:				;
+ 207:     -	EA33  02      	TXMASK:	DEFB	00000010B	;'xor' mask for serial printer
+ 208:     -	EA34  02      		DEFB	00000010B	;'and' mask
+ 209:     -	EA35  00      	RXDATA:	DEFB	0		;temp for rs232 receive routine
+ 210:     -	EA36  00      	COMCTL:	DEFB	0		;copy of rs232 init control byte
+ 211:     -	EA37  00      	RXDAV:	DEFB	0		;rs232 data available flag
+ 212:				;
+ 213:				;
+ 214:				;	... entry points for complex disk routines ...
+ 215:				;
+ 216:     -	EA38          	SELENTRY:
+ 217:  678+10	EA38  2136EB  		LD	HL,SELDISK
+ 218:  688+12	EA3B  1808    		JR	SSTK
+ 219:				;
+ 220:     -	EA3D          	RDENTRY:
+ 221:  700+10	EA3D  2118ED  		LD	HL,READDB
+ 222:  710+12	EA40  1803    		JR	SSTK
+ 223:				;
+ 224:     -	EA42          	WRTENTRY:
+ 225:  722+10	EA42  215EED  		LD	HL,WRITEDB
+ 226:  732+20	EA45  ED738FEA	SSTK:	LD	(SPSAVE),SP
+ 227:  752+10	EA49  318FEA  		LD	SP,BIOSTK
+ 228:  762+15	EA4C  DDE5    		PUSH	IX
+ 229:  777+17	EA4E  CD58EA  		CALL	GOTOHL
+ 230:  794+14	EA51  DDE1    		POP	IX
+ 231:  808+20	EA53  ED7B8FEA		LD	SP,(SPSAVE)
+ 232:  828+10	EA57  C9      		RET
+ 233:				;
+ 234:				;
+ 235:  838+4	EA58  E9      	GOTOHL:	JP	(HL)
+ 236:				;
+ 237:				;
+ 238:				;
+ 239:				;	... cold boot entry point ...
+ 240:				;
+ 241:     -	EA59          	BOOT:
+ 242:  842+16	EA59  2A19F0  		LD	HL,(MONITOR+24+1)
+ 243:  858+16	EA5C  22EBF7  		LD	(REINIT+1),HL	;set address for console re-init
+ 244:  874+10	EA5F  21EAF7  		LD	HL,REINIT	;patch new address in monitor vector
+ 245:  884+16	EA62  2219F0  		LD	(MONITOR+24+1),HL
+ 246:				
+ 247:  900+10	EA65  2183EA  		LD	HL,BOOTAB
+ 248:  910+17	EA68  CD08EB  		CALL	MOVE		;store constants from boot init table
+ 249:				
+ 250:  927+10	EA6B  01A30D  		LD	BC,10100011B OR (13 SHL 8)
+ 251:     -	EA6C          	IBAUD	EQU	$-2		;initial baudrate for rs232 port
+ 252:  937+17	EA6E  CD0CF7  		CALL	OVRLAY+12	;go program rs232 port
+ 253:				
+ 254:  954+10	EA71  2180F8  		LD	HL,DIRBUF
+ 255:  964+17	EA74  CD48EF  		CALL	PMSG		;display signon message in temp buffer
+ 256:				
+ 257:  981+10	EA77  2116EB  		LD	HL,DUMMY
+ 258:  991+16	EA7A  2201EA  		LD	(CBIOS+1),HL	;close the door on the way out
+ 259: 1007+10	EA7D  2100D4  		LD	HL,CCP
+ 260: 1017+11	EA80  E5      		PUSH	HL		;put ccp entry address onto stach
+ 261: 1028+12	EA81  185B    		JR	GOCPM
+ 262:				;
+ 263:				;
+ 264:				;
+ 265:     -	EA83          	BOOTAB:
+ 266:     -	EA83  02      		DEFB	2
+ 267:     -	EA84  0300    		DEFW	IOBYTE
+ 268:     -	EA86  81      	IIOBYT:	DEFB	10000001B	;initial iobyte
+ 269:     -	EA87  00      		DEFB	0		;initial user#/drive#
+ 270:				
+ 271:     -	EA88  04      		DEFB	4
+ 272:     -	EA89  28FF    		DEFW	0FF28H
+ 273:     -	EA8B  12      	RATEA:	DEFB	16+2		;initial settling times + step rates
+ 274:     -	EA8C  12      	RATEB:	DEFB	16+2
+ 275:     -	EA8D  12      	RATEC:	DEFB	16+2
+ 276:     -	EA8E  12      	RATED:	DEFB	16+2
+ 277:				
+ 278:     -	EA8F          	BIOSTK	EQU	$
+ 279:     -	EA8F  0000    	SPSAVE:	DEFW	0		;stack pointer save and table end mark
+ 280:				;
+ 281:				;
+ 282:				;
+ 283:				;	... warm boot entry point ...
+ 284:				;
+ 285:     -	EA91          	WBOOT:
+ 286: 1040+10	EA91  318000  		LD	SP,0080H	;put stack in a fallow spot
+ 287: 1050+17	EA94  CD2FEE  		CALL	FLUSH		;finish any deferred disk i/o
+ 288: 1067+4	EA97  AF      		XOR	A
+ 289: 1071+13	EA98  329BFD  		LD	(HSTDSK),A
+ 290: 1084+13	EA9B  329AFD  		LD	(HSTTRK),A
+ 291: 1097+7	EA9E  3E02    		LD	A,2
+ 292: 1104+13	EAA0  3299FD  		LD	(HSTSEC),A
+ 293: 1117+10	EAA3  2100D4  		LD	HL,CCP		;point to start of ccp and bdos
+ 294: 1127+16	EAA6  229CFD  		LD	(HSTPTR),HL
+ 295: 1143+10	EAA9  210002  		LD	HL,512
+ 296: 1153+16	EAAC  2221FD  		LD	(DPHTAB+SECLEN),HL
+ 297: 1169+14	EAAF  DD2100FD		LD	IX,DPHTAB
+ 298: 1183+23	EAB3  DDCB24B6		RES	6,(IX+FLAGS)      
+ 299: 1206+7	EAB7  060B    		LD	B,11
+ 300: 1213+11	EAB9  C5      	WBOOT2:	PUSH	BC
+ 301: 1224+7	EABA  3E01    		LD	A,GETSEC
+ 302: 1231+17	EABC  CD7EEE  		CALL	DISKOP		;read 512 byte sector from sys tracks
+ 303: 1248+10	EABF  C1      		POP	BC
+ 304: 1258+10	EAC0  C203F0  		JP	NZ,MONITOR+3	;jump to monitor if sector is dead
+ 305: 1268+13	EAC3  3A99FD  		LD	A,(HSTSEC)
+ 306: 1281+4	EAC6  3C      		INC	A
+ 307: 1285+7	EAC7  FE0B    		CP	11
+ 308: 1292+7+5	EAC9  3805    		JR	C,WBOOT3
+ 309: 1299+7	EACB  3E01    		LD	A,1
+ 310: 1306+13	EACD  329AFD  		LD	(HSTTRK),A
+ 311: 1319+13	EAD0  3299FD  	WBOOT3:	LD	(HSTSEC),A
+ 312: 1332+10	EAD3  219DFD  		LD	HL,HSTPTR+1
+ 313: 1342+11	EAD6  34      		INC	(HL)
+ 314: 1353+11	EAD7  34      		INC	(HL)
+ 315: 1364+8+5	EAD8  10DF    		DJNZ	WBOOT2
+ 316: 1372+10	EADA  2103D4  		LD	HL,CCP+3
+ 317: 1382+11	EADD  E5      		PUSH	HL		;push entry address for ccp
+ 318:				
+ 319: 1393+10	EADE  21F6EA  	GOCPM:	LD	HL,WBOOTAB
+ 320: 1403+17	EAE1  CD08EB  		CALL	MOVE		;plug-in constants for warm boot
+ 321: 1420+10	EAE4  2108DC  		LD	HL,BDOS+8
+ 322: 1430+7	EAE7  7E      		LD	A,(HL)
+ 323: 1437+4	EAE8  BC      		CP	H		;check for evidence of valid bdos load
+ 324: 1441+7	EAE9  3E00    		LD	A,0
+ 325: 1448+10+7	EAEB  C4F1EE  		CALL	NZ,REPORT	;force bios error code zero if no bdos
+ 326: 1458+10	EAEE  C203F0  		JP	NZ,MONITOR+3	;then jump to ATRMON
+ 327: 1468+10	EAF1  210400  		LD	HL,IOBYTE+1
+ 328: 1478+7	EAF4  4E      		LD	C,(HL)
+ 329: 1485+10	EAF5  C9      		RET			;enter cp/m console comand processor
+ 330:				;
+ 331:				;
+ 332:				;
+ 333:     -	EAF6          	WBOOTAB:
+ 334:     -	EAF6  03      		DEFB	3
+ 335:     -	EAF7  0000    		DEFW	0000H
+ 336: 1495+10	EAF9  C303EA  		JP	CBIOS+3		;warmstart vector
+ 337:				
+ 338:     -	EAFC  03      		DEFB	3
+ 339:     -	EAFD  0500    		DEFW	0005H
+ 340: 1505+10	EAFF  C306DC  		JP	BDOS+6		;bdos vector
+ 341:				
+ 342:     -	EB02  02      		DEFB	2
+ 343:     -	EB03  97FD    		DEFW	POINTR
+ 344:     -	EB05  8000    		DEFW	TPA-128		;set initial dma pointer
+ 345:				
+ 346:     -	EB07  00      		DEFB	0
+ 347:				;
+ 348:				;
+ 349:				;
+ 350:				;
+ 351:     -	EB08          	MOVE:
+ 352: 1515+7	EB08  0600    		LD	B,0
+ 353: 1522+7	EB0A  4E      		LD	C,(HL)		;bc=bytecount from table @hl
+ 354: 1529+6	EB0B  23      		INC	HL
+ 355: 1535+7	EB0C  5E      		LD	E,(HL)
+ 356: 1542+6	EB0D  23      		INC	HL
+ 357: 1548+7	EB0E  56      		LD	D,(HL)		;de=dest pointer from table @hl
+ 358: 1555+6	EB0F  23      		INC	HL
+ 359: 1561+16+5	EB10  EDB0    		LDIR			;move data @hl to place @de
+ 360: 1577+7	EB12  7E      		LD	A,(HL)
+ 361: 1584+4	EB13  B7      		OR	A
+ 362: 1588+7+5	EB14  20F2    		JR	NZ,MOVE		;loop again if next byte @hl <> 0
+ 363: 1595+4	EB16  AF      	DUMMY:	XOR	A
+ 364: 1599+10	EB17  C9      		RET
+ 365:				;
+ 366:				;
+ 367:				;
+ 368:					INCLUDE	DEBLOCK.MAC	;assemble deblocking disk drivers
+**** ..\src\DEBLOCK.MAC ****
+   2:				;********************************************************
+   3:				;*							*
+   4:				;*	DISK I/O SUBROUTINES FOR CP/M CBIOS		*
+   5:				;*							*
+   6:				;********************************************************
+   7:				;
+   8:				;
+   9:				;	SUBROUTINES FOR RESTORE, SET-TRACK, SET-SECTOR AND
+  10:				;	SET-DMA BIOS ENTRY POINTS. THESE ONLY STORE THEIR
+  11:				;	RESPECTIVE PARAMETERS AND THEN EXIT WITHOUT DOING
+  12:				;	ANY ACTUAL DISK I/O OPERATIONS.
+  13:				;
+  14:				;
+  15:     -	EB18          	HOME:
+  16: 1609+7	EB18  0E00    		LD	C,0
+  17:				
+  18:     -	EB1A          	SETTRACK:
+  19: 1616+10	EB1A  2195FD  		LD	HL,TRACK
+  20: 1626+7	EB1D  71      		LD	(HL),C
+  21: 1633+10	EB1E  C9      		RET
+  22:				;
+  23:				;
+  24:				;
+  25:				;
+  26:     -	EB1F          	SETSECT:
+  27: 1643+10	EB1F  2194FD  		LD	HL,SECTOR
+  28: 1653+7	EB22  71      		LD	(HL),C
+  29: 1660+10	EB23  C9      		RET
+  30:				;
+  31:				;
+  32:				;
+  33:				;
+  34:     -	EB24          	SETDMA:
+  35: 1670+20	EB24  ED4397FD		LD	(POINTR),BC
+  36: 1690+10	EB28  C9      		RET
+  37:				;
+  38:				;
+  39:				;
+  40:				;
+  41:     -	EB29          	SECTRAN:
+  42: 1700+4	EB29  60      		LD	H,B
+  43: 1704+4	EB2A  69      		LD	L,C		;GET LOGICAL SECTOR# INTO HL FROM BC
+  44: 1708+4	EB2B  7A      		LD	A,D
+  45: 1712+4	EB2C  B3      		OR	E		;CHECK FOR XLT POINTER IN DE=0
+  46: 1716+7+5	EB2D  2805    		JR	Z,STRAN2	;JUMP IF NO TRANSLATE TABLE USED
+  47:				
+  48: 1723+11	EB2F  19      		ADD	HL,DE		;ELSE INDEX INTO TABLE BY SECTOR#
+  49: 1734+7	EB30  6E      		LD	L,(HL)
+  50: 1741+7	EB31  2600    		LD	H,0
+  51: 1748+10	EB33  C9      		RET			;RETURN PHYSICAL SECTOR# FROM TABLE
+  52:				;
+  53: 1758+6	EB34  23      	STRAN2:	INC	HL
+  54: 1764+10	EB35  C9      		RET			;INCR SO SECTOR NUMBERS START AT 1
+  55:				
+  57:				;
+  58:				;
+  59:				;	MAGIC SELDISK ROUTINE WITH AUTO DISK PARAMETER SELECT
+  60:				;
+  61:				;
+  62:     -	EB36          	SELDISK:
+  63: 1774+4	EB36  79      		LD	A,C
+  64: 1778+7	EB37  FE04    		CP	4
+  65: 1785+7+5	EB39  303F    		JR	NC,SDSK3A	;ERROR IF DRIVE# TOO BIG
+  66:				
+  67: 1792+13	EB3B  3296FD  		LD	(DRIVE),A
+  68: 1805+4	EB3E  3C      		INC	A		;GET A IN RANGE 1..4
+  69: 1809+10	EB3F  012500  		LD	BC,DPHLEN
+  70: 1819+10	EB42  21DBFC  		LD	HL,DPHTAB-DPHLEN
+  71: 1829+11	EB45  09      	SDSK2:	ADD	HL,BC
+  72: 1840+4	EB46  3D      		DEC	A
+  73: 1844+7+5	EB47  20FC    		JR	NZ,SDSK2
+  74: 1851+16	EB49  22A8FD  		LD	(DPHPTR),HL	;STORE POINTER TO DISK'S DPH ENTRY
+  75: 1867+11	EB4C  E5      		PUSH	HL
+  76: 1878+14	EB4D  DDE1    		POP	IX		;GET POINTER INTO IX ALSO
+  77: 1892+4	EB4F  14      		INC	D
+  78: 1896+10	EB50  CA7CEC  		JP	Z,SETNFMT	;SPECIAL FOR 'DDINIT' TO SET NTRACKS
+  79:				
+  80: 1906+8	EB53  CB43    		BIT	0,E		;TEST FOR INITIAL DRIVE SELECT
+  81: 1914+5+6	EB55  C0      		RET	NZ		;EXIT IF NOT AN INITIAL DISK SELECT
+  82:				
+  83: 1919+20	EB56  DDCB2446		BIT	0,(IX+FLAGS)	;TEST DRIVE PRE-SELECTED FLAG
+  84: 1939+5+6	EB5A  C0      		RET	NZ		;EXIT IF DRIVE FORMAT ALREADY KNOWN
+  85:				
+  86: 1944+17	EB5B  CD2FEE  		CALL	FLUSH		;FINISH ANY DEFERRED DISK OPERATIONS
+  87: 1961+13	EB5E  3A96FD  	SDSK3:	LD	A,(DRIVE)
+  88: 1974+13	EB61  329BFD  		LD	(HSTDSK),A
+  89: 1987+7	EB64  3E02    		LD	A,2
+  90: 1994+13	EB66  329AFD  		LD	(HSTTRK),A
+  91: 2007+4	EB69  AF      		XOR	A
+  92: 2011+13	EB6A  3299FD  		LD	(HSTSEC),A	;SET SECTOR=0 IN CASE 'REPORT' CALLED
+  93: 2024+10	EB6D  214900  		LD	HL,IDBUFF
+  94: 2034+16	EB70  229CFD  		LD	(HSTPTR),HL
+  95: 2050+7	EB73  3E03    		LD	A,GETID
+  96: 2057+17	EB75  CD7EEE  		CALL	DISKOP		;READ AN ID MARK OFF FIRST USER TRACK
+  97: 2074+7+5	EB78  2804    		JR	Z,SDSK3B	;JUMP IF SUCCESSFUL
+  98:				
+  99: 2081+10	EB7A  210000  	SDSK3A:	LD	HL,0
+ 100: 2091+10	EB7D  C9      		RET			;ELSE RETURN PERM SELECT ERROR
+ 101:				;
+ 102:				;
+ 103: 2101+13	EB7E  3A4600  	SDSK3B:	LD	A,(IOCB+DSKAUX)
+ 104: 2114+4	EB81  07      		RLCA
+ 105: 2118+4	EB82  07      		RLCA
+ 106: 2122+7	EB83  E603    		AND	00000011B
+ 107: 2129+10	EB85  111100  		LD	DE,17
+ 108: 2139+17	EB88  CD6CEC  		CALL	MULT		;MULTIPLY DRIVE TYPE CODE BY DPB SIZE
+ 109: 2156+10	EB8B  11A0EC  		LD	DE,PARMTAB
+ 110: 2166+11	EB8E  19      		ADD	HL,DE		;INDEX TO START OF CORRECT DPB STUFF
+ 111: 2177+20	EB8F  ED5BA8FD		LD	DE,(DPHPTR)
+ 112: 2197+10	EB93  010200  		LD	BC,2
+ 113: 2207+16+5	EB96  EDB0    		LDIR			;COPY 'XLT' ADDRESS TO START OF DPH
+ 114: 2223+4	EB98  EB      		EX	DE,HL
+ 115: 2227+10	EB99  010E00  		LD	BC,14
+ 116: 2237+11	EB9C  09      		ADD	HL,BC		;POINT TO REST OF DPB STUFF NOW
+ 117: 2248+4	EB9D  EB      		EX	DE,HL
+ 118: 2252+10	EB9E  010F00  		LD	BC,15
+ 119: 2262+16+5	EBA1  EDB0    		LDIR			;COPY DISK PARAMETER BLOCK
+ 120:				
+ 121: 2278+20	EBA3  DD2AA8FD		LD	IX,(DPHPTR)
+ 122: 2298+10	EBA7  2180F8  		LD	HL,DIRBUF	;GET ADDRESS OF DIRECTORY BUFFER
+ 123: 2308+19	EBAA  DD7508  		LD	(IX+DIRBF),L
+ 124: 2327+19	EBAD  DD7409  		LD	(IX+DIRBF+1),H	;STORE IN 'DIRBUF' POINTER SLOT
+ 125: 2346+16	EBB0  2AA8FD  		LD	HL,(DPHPTR)
+ 126: 2362+10	EBB3  111000  		LD	DE,16
+ 127: 2372+11	EBB6  19      		ADD	HL,DE		;COMPUTE ADDRESS OF DISK PARM BLOCK
+ 128: 2383+19	EBB7  DD750A  		LD	(IX+DPB),L
+ 129: 2402+19	EBBA  DD740B  		LD	(IX+DPB+1),H	;STORE IN 'DPB' POINTER SLOT
+ 130: 2421+19	EBBD  DD4E1B  		LD	C,(IX+CKS)
+ 131: 2440+19	EBC0  DD461C  		LD	B,(IX+CKS+1)
+ 132: 2459+10	EBC3  110C00  		LD	DE,CSV
+ 133: 2469+17	EBC6  CD55EC  		CALL	ALLOCAT		;ALLOCATE SPACE FOR CHECK VECTOR
+ 134:				
+ 135: 2486+10	EBC9  11E4EC  		LD	DE,SECTAB
+ 136: 2496+10	EBCC  014D2C  		LD	BC,77 OR (44 SHL 8)
+ 137: 2506+13	EBCF  3A4600  		LD	A,(IOCB+DSKAUX)
+ 138: 2519+8	EBD2  CB77    		BIT	6,A		;TEST IF EIGHT INCH OR FIVE INCH DISK
+ 139: 2527+7+5	EBD4  2806    		JR	Z,SDSK4
+ 140: 2534+10	EBD6  11E8EC  		LD	DE,SECTAB+4
+ 141: 2544+10	EBD9  012819  		LD	BC,40 OR (25 SHL 8)
+ 142: 2554+11	EBDC  C5      	SDSK4:	PUSH	BC
+ 143: 2565+10	EBDD  218000  		LD	HL,128		;PREPARE TO DERRIVE DEBLOCK PARAMS
+ 144: 2575+4	EBE0  44      		LD	B,H
+ 145: 2579+13	EBE1  3A4C00  		LD	A,(IDBUFF+3)	;GET SECTOR LENGTH BYTE FROM ID RECORD
+ 146: 2592+7	EBE4  E603    		AND	00000011B
+ 147: 2599+19	EBE6  DD771F  		LD	(IX+SHFCNT),A	;STORE AS DEBLOCK SHIFT IN DPB
+ 148: 2618+7+5	EBE9  2808    		JR	Z,SDSK4B	;JUMP IF 128 BYTE SECTORS
+ 149: 2625+11	EBEB  29      	SDSK4A:	ADD	HL,HL
+ 150: 2636+6	EBEC  13      		INC	DE
+ 151: 2642+4	EBED  37      		SCF
+ 152: 2646+8	EBEE  CB10    		RL	B
+ 153: 2654+4	EBF0  3D      		DEC	A		;MULTIPLY SECTOR LENGTH AND MASK BYTE
+ 154: 2658+7+5	EBF1  20F8    		JR	NZ,SDSK4A
+ 155: 2665+7	EBF3  1A      	SDSK4B:	LD	A,(DE)
+ 156: 2672+19	EBF4  DD7710  		LD	(IX+SPT),A
+ 157: 2691+19	EBF7  DD7020  		LD	(IX+SECMSK),B
+ 158: 2710+19	EBFA  DD7521  		LD	(IX+SECLEN),L
+ 159: 2729+19	EBFD  DD7422  		LD	(IX+SECLEN+1),H	;STORE RESULTS FOR USE BY DEBLOCKER
+ 160:				
+ 161: 2748+10	EC00  C1      		POP	BC		;RECOVER #BLKS,#TRKS VALUES FROM STACK
+ 162: 2758+19	EC01  DD7E23  		LD	A,(IX+NTRACKS)
+ 163: 2777+4	EC04  B7      		OR	A
+ 164: 2781+10+7	EC05  CC7EEC  		CALL	Z,SNTRACKS	;GO SET 'NTRACKS' PARAM IF EQUAL ZERO
+ 165: 2791+20	EC08  DDCB247E		BIT	7,(IX+FLAGS)
+ 166: 2811+7+5	EC0C  2803    		JR	Z,SDSK7
+ 167: 2818+4	EC0E  87      		ADD	A,A		;DOUBLE NUMBER OF TRACKS IF 2 SIDED
+ 168: 2822+8	EC0F  CB20    		SLA	B		;ALSO DOUBLE NUMBER OF ALV BYTES
+ 169: 2830+4	EC11  48      	SDSK7:	LD	C,B		;COPY #BLOCKS TO C FOR SAFEKEEPING
+ 170: 2834+19	EC12  DD961D  		SUB	(IX+OFF)	;COMPUTE USER TRACKS MINUS RESERVED
+ 171: 2853+4	EC15  5F      		LD	E,A
+ 172: 2857+7	EC16  1600    		LD	D,0
+ 173: 2864+19	EC18  DD7E10  		LD	A,(IX+SPT)
+ 174: 2883+17	EC1B  CD6CEC  		CALL	MULT		;GET PRODUCT OF SPT * (NTRACKS-RESERV)
+ 175: 2900+19	EC1E  DD7E12  		LD	A,(IX+BSH)
+ 176: 2919+4	EC21  47      		LD	B,A
+ 177: 2923+8	EC22  CB3C    	SDSK8:	SRL	H		;DIVIDE TOTAL SECTORS BY 'BSH' TO GET
+ 178: 2931+8	EC24  CB1D    		RR	L		; NUMBER OF BLOCKS ON DISK
+ 179: 2939+8+5	EC26  10FA    		DJNZ	SDSK8
+ 180: 2947+6	EC28  2B      		DEC	HL		;RESULT LESS 1 IS 'DSM' VALUE FOR DPB
+ 181: 2953+19	EC29  DD7515  		LD	(IX+DSM),L
+ 182: 2972+19	EC2C  DD7416  		LD	(IX+DSM+1),H
+ 183: 2991+19	EC2F  DD7E13  		LD	A,(IX+BLM)	;PREPARE TO DERRIVE EXTENT MASK
+ 184: 3010+8	EC32  CB3F    		SRL	A
+ 185: 3018+8	EC34  CB3F    		SRL	A
+ 186: 3026+8	EC36  CB3F    		SRL	A
+ 187: 3034+4	EC38  24      		INC	H
+ 188: 3038+4	EC39  25      		DEC	H		;TEST IF 'DSM' IS > 255
+ 189: 3042+7+5	EC3A  2802    		JR	Z,SDSK8A
+ 190: 3049+8	EC3C  CB3F    		SRL	A
+ 191: 3057+19	EC3E  DD7714  	SDSK8A:	LD	(IX+EXM),A	;STORE VALUE FOR 'EXM' (A=0 IF H<>0)
+ 192:				
+ 193: 3076+7	EC41  0600    		LD	B,0		;CLEAR MSB SO BC=#BLOCKS/8 FOR BITMAP
+ 194: 3083+10	EC43  110E00  		LD	DE,ALV
+ 195: 3093+17	EC46  CD55EC  		CALL	ALLOCAT		;ALLOCATE SPACE FOR BITMAP
+ 196: 3110+13	EC49  3A6BEC  		LD	A,(FREPTR+1)
+ 197: 3123+7	EC4C  FEFF    		CP	HIGH (SCRATCH+2048-256)
+ 198: 3130+10	EC4E  D27AEB  		JP	NC,SDSK3A	;SELECT ERROR IF NO ROOM FOR VECTORS
+ 199:				
+ 200: 3140+16	EC51  2AA8FD  		LD	HL,(DPHPTR)
+ 201: 3156+10	EC54  C9      		RET			;RETURN WITH DPH POINTER IN HL
+ 202:				;
+ 203:				;
+ 204:				;
+ 205:     -	EC55          	ALLOCAT:
+ 206: 3166+16	EC55  2AA8FD  		LD	HL,(DPHPTR)
+ 207: 3182+11	EC58  19      		ADD	HL,DE		;INDEX INTO DPH TO ALV OR CSV LOCATION
+ 208: 3193+7	EC59  7E      		LD	A,(HL)
+ 209: 3200+6	EC5A  23      		INC	HL
+ 210: 3206+7	EC5B  B6      		OR	(HL)
+ 211: 3213+5+6	EC5C  C0      		RET	NZ		;EXIT IF ALREADY ALLOCATED (NON-ZERO)
+ 212:				
+ 213: 3218+20	EC5D  ED5B6AEC		LD	DE,(FREPTR)	;ELSE STORE CURRENT FREE MEMORY POINTER
+ 214: 3238+7	EC61  72      		LD	(HL),D
+ 215: 3245+6	EC62  2B      		DEC	HL
+ 216: 3251+7	EC63  73      		LD	(HL),E
+ 217: 3258+4	EC64  EB      		EX	DE,HL
+ 218: 3262+11	EC65  09      		ADD	HL,BC		;ADD LENGTH OF VECTOR TO FREE POINTER
+ 219: 3273+16	EC66  226AEC  		LD	(FREPTR),HL	; AND STORE UPDATED VALUE
+ 220: 3289+10	EC69  C9      		RET
+ 221:				;
+ 222:				;
+ 223:     -	EC6A  AAFD    	FREPTR:	DEFW	FREEMEM		;MEMORY POINTER FOR CHECK/ALLOC VECTORS
+ 224:				;
+ 225:				;
+ 226:				;
+ 227:				;
+ 228:     -	EC6C          	MULT:				;MULTIPLY DE BY A GIVING RESULT IN HL
+ 229: 3299+10	EC6C  210000  		LD	HL,0
+ 230: 3309+7	EC6F  0608    		LD	B,8
+ 231: 3316+4	EC71  1F      	MULT2:	RRA
+ 232: 3320+7+5	EC72  3001    		JR	NC,MULT3
+ 233: 3327+11	EC74  19      		ADD	HL,DE
+ 234: 3338+8	EC75  CB23    	MULT3:	SLA	E
+ 235: 3346+8	EC77  CB12    		RL	D
+ 236: 3354+8+5	EC79  10F6    		DJNZ	MULT2
+ 237: 3362+10	EC7B  C9      		RET
+ 238:				;
+ 239:				;
+ 240:				;
+ 241:     -	EC7C          	SETNFMT:			;SPECIAL ENTRY FROM 'SELDISK' WITH D=FF
+ 242: 3372+7	EC7C  0E00    		LD	C,0		;FORCES PARAMS TO BE SET FROM TABLE
+ 243:				;
+ 244:				;
+ 245:				;	SET NTRACKS SUBROUTINE. CALL WITH C=DEFAULT. RETURNS WITH
+ 246:				;	(IX+NTRACKS) AND (IX+FLAGS) ALTERED AND A=NTRACKS.
+ 247:				;
+ 248:     -	EC7E          	SNTRACKS:
+ 249: 3379+13	EC7E  3A96FD  		LD	A,(DRIVE)
+ 250: 3392+10	EC81  119CEC  		LD	DE,NTRKSA
+ 251: 3402+4	EC84  83      		ADD	A,E		;INDEX INTO DEFAULT DRIVE DEF TABLE
+ 252: 3406+4	EC85  5F      		LD	E,A
+ 253: 3410+7	EC86  1A      		LD	A,(DE)
+ 254: 3417+4	EC87  B7      		OR	A
+ 255: 3421+7+5	EC88  280D    		JR	Z,STRKS2	;JUMP IF ENTRY=0 (IE. USE DEFAULTS)
+ 256:				
+ 257: 3428+7	EC8A  E680    		AND	10000000B
+ 258: 3435+19	EC8C  DDB624  		OR	(IX+FLAGS)	;MERGE MSB (DOUBLE SIDED DRIVE BIT)
+ 259: 3454+19	EC8F  DD7724  		LD	(IX+FLAGS),A	; WITH 'FLAGS' BYTE FROM PARAMS
+ 260: 3473+7	EC92  1A      		LD	A,(DE)
+ 261: 3480+7	EC93  E67F    		AND	01111111B	;LOWER 7 BITS ARE TRACKS-PER-DISK
+ 262: 3487+12	EC95  1801    		JR	STRKS3
+ 263:				;
+ 264: 3499+4	EC97  79      	STRKS2:	LD	A,C
+ 265: 3503+19	EC98  DD7723  	STRKS3:	LD	(IX+NTRACKS),A	;STORE VAULE DERRIVED FOR NTRACKS
+ 266: 3522+10	EC9B  C9      		RET
+ 267:				
+ 268:     -	EC9C  00      	NTRKSA:	DEFB	0		;DEFAULT TO 48 TPI, SINGLE SIDED
+ 269:     -	EC9D  00      	NTRKSB:	DEFB	0
+ 270:     -	EC9E  00      	NTRKSC:	DEFB	0
+ 271:     -	EC9F  00      	NTRKSD:	DEFB	0
+ 272:				;
+ 273:				;
+ 274:				;
+ 276:				;
+ 277:				;
+ 278:				;
+ 279:				;	... DISK PARAMETER BLOCK DEFAULTS FOR 5/8 SD/DD DISKS ...
+ 280:				;
+ 281:     -	ECA0          	PARMTAB	EQU	$
+ 282:				;
+ 283:				;	DPB FOR 8 INCH DOUBLE DENSITY
+ 284:				;
+ 285:     -	ECA0          	DD8IN:
+ 286:     -	ECA0  0000    		DEFW	0		;NO SECTOR SKEW TABLE
+ 287:				
+ 288:     -	ECA2  0000    		DEFW	0		;SECTORS PER TRACK (DUMMY)
+ 289:     -	ECA4  04      		DEFB	4		;BLOCK SHIFT
+ 290:     -	ECA5  0F      		DEFB	00001111B	;BLOCK MASK
+ 291:     -	ECA6  00      		DEFB	0		;EXTENT MASK (DUMMY)
+ 292:     -	ECA7  0000    		DEFW	0		;MAX BLOCK# (DUMMY)
+ 293:     -	ECA9  7F00    		DEFW	127
+ 294:     -	ECAB  C0      		DEFB	11000000B
+ 295:     -	ECAC  00      		DEFB	00000000B
+ 296:     -	ECAD  2000    		DEFW	32		;CHECK SIZE
+ 297:     -	ECAF  0200    		DEFW	2		;RESERVED TRACKS
+ 298:				;
+ 299:				;
+ 300:				;	DPB FOR 5 INCH DOUBLE DENSITY
+ 301:				;
+ 302:     -	ECB1          	DD5IN:
+ 303:     -	ECB1  0000    		DEFW	0		;NO SECTOR SKEW TABLE
+ 304:				
+ 305:     -	ECB3  0000    		DEFW	0		;SECTORS PER TRACK (DUMMY)
+ 306:     -	ECB5  03      		DEFB	3		;BLOCK SHIFT
+ 307:     -	ECB6  07      		DEFB	00000111B	;BLOCK MASK
+ 308:     -	ECB7  00      		DEFB	00000000B	;EXTENT MASK (DUMMY)
+ 309:     -	ECB8  0000    		DEFW	0		;MAX BLOCK# (DUMMY)
+ 310:     -	ECBA  3F00    		DEFW	63		;MAX DIRECTORY ENTRY#
+ 311:     -	ECBC  C0      		DEFB	11000000B	;ALLOCATION MASK MSB
+ 312:     -	ECBD  00      		DEFB	00000000B	;'             ' LSB
+ 313:     -	ECBE  1000    		DEFW	16		;CHECK SIZE
+ 314:     -	ECC0  0200    		DEFW	2		;RESERVED TRACKS
+ 315:				;
+ 316:				;
+ 317:				;	DPB FOR 8 INCH SINGLE DENSITY
+ 318:				;
+ 319:     -	ECC2          	SD8IN:
+ 320:     -	ECC2  ECEC    		DEFW	SIXTAB		;1-IN-6 SECTOR SKEW TABLE
+ 321:				
+ 322:     -	ECC4  1A00    		DEFW	26		;SECTORS PER TRACK
+ 323:     -	ECC6  03      		DEFB	3		;BLOCK SHIFT
+ 324:     -	ECC7  07      		DEFB	00000111B	;BLOCK MASK
+ 325:     -	ECC8  00      		DEFB	00000000B	;EXTENT MASK
+ 326:     -	ECC9  F200    		DEFW	242		;MAX BLOCK#
+ 327:     -	ECCB  3F00    		DEFW	63		;MAX DIRECTORY ENTRY#
+ 328:     -	ECCD  C0      		DEFB	11000000B	;ALLOCATION MASK MSB
+ 329:     -	ECCE  00      		DEFB	00000000B	;'             ' LSB
+ 330:     -	ECCF  1000    		DEFW	16		;CHECK SIZE
+ 331:     -	ECD1  0200    		DEFW	2		;RESERVED TRACKS
+ 332:				;
+ 333:				;
+ 334:				;	DPB FOR 5 INCH SINGLE DENSITY
+ 335:				;
+ 336:     -	ECD3          	SD5IN:
+ 337:     -	ECD3  06ED    		DEFW	FIVTAB		;1-IN-5 SECTOR SKEW TABLE
+ 338:				
+ 339:     -	ECD5  1200    		DEFW	18		;SECTORS PER TRACK
+ 340:     -	ECD7  03      		DEFB	3		;BLOCK SHIFT
+ 341:     -	ECD8  07      		DEFB	00000111B	;BLOCK MASK
+ 342:     -	ECD9  00      		DEFB	00000000B	;EXTENT MASK
+ 343:     -	ECDA  5100    		DEFW	81		;MAX BLOCK#
+ 344:     -	ECDC  1F00    		DEFW	31		;MAX DIRECTORY ENTRY#
+ 345:     -	ECDE  80      		DEFB	10000000B	;ALLOCATION MASK MSB
+ 346:     -	ECDF  00      		DEFB	00000000B	;'             ' LSB
+ 347:     -	ECE0  0800    		DEFW	8		;CHECK SIZE
+ 348:     -	ECE2  0300    		DEFW	3		;RESERVED TRACKS
+ 349:				;
+ 350:				;
+ 351:				;
+ 352:				;	... TABLE OF STANDARD NUMBERS OF SECTORS/TRACK ...
+ 353:				;
+ 354:     -	ECE4          	SECTAB:
+ 355:     -	ECE4  1A      		DEFB	26*1		;SD 8 INCH 26*128
+ 356:     -	ECE5  34      		DEFB	26*2		;DD 8 INCH 26*256
+ 357:     -	ECE6  40      		DEFB	16*4		;DD 8 INCH 16*512
+ 358:     -	ECE7  48      		DEFB	9*8		;DD 8 INCH  9*1024
+ 359:				
+ 360:     -	ECE8  12      		DEFB	18*1		;SD 5 INCH 18*128
+ 361:     -	ECE9  24      		DEFB	18*2		;DD 5 INCH 18*256
+ 362:     -	ECEA  28      		DEFB	10*4		;DD 5 INCH 10*512
+ 363:     -	ECEB  28      		DEFB	5*8		;DD 5 INCH  5*1024
+ 364:				;
+ 365:				;
+ 366:				;
+ 367:				;
+ 368:     -	ECEC          	SIXTAB:
+ 369:     -	ECEC  01070D13		DEFB	01,07,13,19,25
+	              19
+ 370:     -	ECF1  050B1117		DEFB	05,11,17,23
+ 371:     -	ECF5  03090F15		DEFB	03,09,15,21
+ 372:     -	ECF9  02080E14		DEFB	02,08,14,20,26
+	              1A
+ 373:     -	ECFE  060C1218		DEFB	06,12,18,24
+ 374:     -	ED02  040A1016		DEFB	04,10,16,22
+ 375:				;
+ 376:				;
+ 377:				;
+ 378:     -	ED06          	FIVTAB:
+ 379:     -	ED06  01060B10		DEFB	01,06,11,16
+ 380:     -	ED0A  03080D12		DEFB	03,08,13,18
+ 381:     -	ED0E  050A0F  		DEFB	05,10,15
+ 382:     -	ED11  02070C11		DEFB	02,07,12,17
+ 383:     -	ED15  04090E  		DEFB	04,09,14
+ 384:				;
+ 385:				;
+ 387:				;********************************************************
+ 388:				;*							*
+ 389:				;*	LOGICAL SECTOR DEBLOCKING ROUTINES FOR		*
+ 390:				;*	CBIOS DISK READ/WRITE FUNCTIONS			*
+ 391:				;*							*
+ 392:				;********************************************************
+ 393:				;
+ 394:				;
+ 395:     -	0000          	WRALL	EQU	0		;WRITE TO ALLOCATED
+ 396:     -	0001          	WRDIR	EQU	1		;WRITE TO DIRECTORY
+ 397:     -	0002          	WRUAL	EQU	2		;WRITE TO UNALLOCATED
+ 398:				;
+ 399:				;	INDEX OFFSETS TO ACCESS DEBLOCK PARAMETERS RELATIVE
+ 400:				;	TO BASE ADDRESS OF DPH ENTRY FOR SPECIFIED DRIVE
+ 401:				;
+ 402:     -	0000          	XLT	EQU	0		;OFFSETS FOR POINTERS IN DPH
+ 403:     -	0008          	DIRBF	EQU	8
+ 404:     -	000A          	DPB	EQU	10
+ 405:     -	000C          	CSV	EQU	12
+ 406:     -	000E          	ALV	EQU	14
+ 407:				
+ 408:     -	0010          	SPT	EQU	16		;OFFSETS FOR ITEMS IN DPB
+ 409:     -	0012          	BSH	EQU	18
+ 410:     -	0013          	BLM	EQU	19
+ 411:     -	0014          	EXM	EQU	20
+ 412:     -	0015          	DSM	EQU	21
+ 413:     -	0017          	DRM	EQU	23
+ 414:     -	0019          	AL0	EQU	25
+ 415:     -	001A          	AL1	EQU	26
+ 416:     -	001B          	CKS	EQU	27
+ 417:     -	001D          	OFF	EQU	29
+ 418:				
+ 419:     -	001F          	SHFCNT	EQU	31		;OFFSETS FOR EXTRA SWP PARAMS
+ 420:     -	0020          	SECMSK	EQU	32
+ 421:     -	0021          	SECLEN	EQU	33
+ 422:     -	0023          	NTRACKS	EQU	35
+ 423:     -	0024          	FLAGS	EQU	36
+ 424:				;
+ 425:				;
+ 426:				;
+ 427:				;
+ 428:     -	ED18          	READDB:
+ 429: 3532+20	ED18  DD2AA8FD		LD	IX,(DPHPTR)	;GET POINTER TO THIS DRIVE'S PARAMETERS
+ 430: 3552+7	ED1C  3E01    		LD	A,1
+ 431: 3559+13	ED1E  32A6FD  		LD	(DIR),A		;SET DIRECTION FOR READ
+ 432:				
+ 433: 3572+19	ED21  DD7E1F  		LD	A,(IX+SHFCNT)
+ 434: 3591+4	ED24  B7      		OR	A
+ 435: 3595+7+5	ED25  2009    		JR	NZ,READ1	;DO DEBLOCKING IF SECTOR LENGTH > 128
+ 436:				
+ 437: 3602+17	ED27  CD2FEE  		CALL	FLUSH		;ELSE CLEAR ANY DEFERRED WRITES
+ 438: 3619+7	ED2A  3E01    		LD	A,1
+ 439: 3626+17	ED2C  CD6AEE  		CALL	DO128		;READ 128 BYTE SECTOR DIRECTLY
+ 440: 3643+10	ED2F  C9      		RET
+ 441:				;
+ 442: 3653+17	ED30  CDE2ED  	READ1:	CALL	PHYSECT		;TRANSLATE SECTOR# TO HOST EQUIV
+ 443:				
+ 444: 3670+13	ED33  3AA5FD  		LD	A,(WRTACT)
+ 445: 3683+4	ED36  B7      		OR	A
+ 446: 3687+7+5	ED37  2805    		JR	Z,READ2		;JUMP IF WRITE BUFFER ACTIVE
+ 447:				
+ 448: 3694+17	ED39  CD2FEE  		CALL	FLUSH		;ELSE CLEAR OUT DEFERRED WRITE
+ 449: 3711+12	ED3C  180B    		JR	READ3		; AND THEN READ NEW BUFFER FULL
+ 450:				;
+ 451: 3723+13	ED3E  3AA4FD  	READ2:	LD	A,(RDACT)
+ 452: 3736+4	ED41  B7      		OR	A
+ 453: 3740+7+5	ED42  2805    		JR	Z,READ3		;READ INTO BUFFER IF DEBLOCK INACTIVE
+ 454:				
+ 455: 3747+17	ED44  CD1BEE  		CALL	HOSTCMP		;CHECK IF STILL USING SAME HOST SECTOR
+ 456: 3764+7+5	ED47  2810    		JR	Z,READ4		;GET RECORD FROM BUFFER IF STILL THERE
+ 457:				
+ 458: 3771+13	ED49  3AA3FD  	READ3:	LD	A,(SECTMP)	;ELSE COPY NEW DISK/TRACK/SECTOR
+ 459: 3784+13	ED4C  3299FD  		LD	(HOST),A	; TO HOST DISK PARAMETERS
+ 460: 3797+16	ED4F  2A95FD  		LD	HL,(NEW+1)
+ 461: 3813+16	ED52  229AFD  		LD	(HOST+1),HL
+ 462: 3829+17	ED55  CD47EE  		CALL	READHST		;READ HOST SECTOR INTO DEBLOCK BUFFER
+ 463: 3846+5+6	ED58  C0      		RET	NZ		;EXIT IF DISK ERROR
+ 464: 3851+17	ED59  CDF0ED  	READ4:	CALL	DEBLOCK		;MOVE 128 BYTES FROM BUFFER
+ 465: 3868+4	ED5C  AF      		XOR	A
+ 466: 3872+10	ED5D  C9      		RET			;RETURN WITH A=0 (NO ERRORS)
+ 467:				;
+ 468:				;
+ 469:				;
+ 470:				;
+ 471:				;
+ 472:     -	ED5E          	WRITEDB:
+ 473: 3882+20	ED5E  DD2AA8FD		LD	IX,(DPHPTR)	;GET POINTER TO THIS DRIVE'S PARAMETERS
+ 474: 3902+4	ED62  AF      		XOR	A
+ 475: 3906+13	ED63  32A6FD  		LD	(DIR),A		;FLAG AS WRITE OPERATION
+ 476:				
+ 477: 3919+19	ED66  DD7E1F  		LD	A,(IX+SHFCNT)
+ 478: 3938+4	ED69  B7      		OR	A
+ 479: 3942+7+5	ED6A  2008    		JR	NZ,WRITE1	;DO DEBLOCKING FOR SECTORS > 128 BYTES
+ 480:				
+ 481: 3949+17	ED6C  CD2FEE  		CALL	FLUSH		;ELSE END ANY DEFERRED WRITES
+ 482: 3966+4	ED6F  AF      		XOR	A
+ 483: 3970+17	ED70  CD6AEE  		CALL	DO128		;WRITE 128 BYTE SECTOR DIRECTLY
+ 484: 3987+10	ED73  C9      		RET
+ 485:				;
+ 486: 3997+17	ED74  CDE2ED  	WRITE1:	CALL	PHYSECT		;TRANSLATE HOST EQUIV OF SECTOR#
+ 487:				
+ 488: 4014+4	ED77  AF      		XOR	A
+ 489: 4018+13	ED78  32A4FD  		LD	(RDACT),A	;RESET READ BUFFER ACTIVE FLAG
+ 490:				
+ 491: 4031+4	ED7B  79      		LD	A,C		;WRITE TYPE IN C
+ 492: 4035+7	ED7C  FE02    		CP	WRUAL
+ 493: 4042+7+5	ED7E  2822    		JR	Z,UNALOC	;JUMP IF NEW UNALLOCATED BLOCK
+ 494: 4049+7	ED80  FE01    		CP	WRDIR
+ 495: 4056+7+5	ED82  2813    		JR	Z,ALLOC		;JUMP IF DIRECTORY WRITE
+ 496:				;
+ 497:				;	CHECK FOR CONTINUED WRITE TO UNALLOCATED BLOCK
+ 498:				;
+ 499: 4063+16	ED84  2AA0FD  		ld	hl,(next)
+ 500: 4079+20	ED87  ED5B94FD		ld	de,(new)
+ 501: 4099+4	ED8B  B7      		or	a		;compare new sector/track to previously
+ 502: 4103+15	ED8C  ED52    		sbc	hl,de		; anticipated numbers for next record
+ 503: 4118+7+5	ED8E  2007    		jr	nz,alloc	;jump if not in current block
+ 504:				
+ 505: 4125+10	ED90  21A2FD  		LD	HL,RCOUNT	;CHECK IF RCOUNT HAS REACHED ZERO
+ 506: 4135+7	ED93  7E      		LD	A,(HL)
+ 507: 4142+4	ED94  B7      		OR	A
+ 508: 4146+7+5	ED95  201C    		JR	NZ,UNAL2	;JUMP IF CONTINUED WRITE
+ 509:				
+ 510: 4153+17	ED97  CD2FEE  	ALLOC:	CALL	FLUSH		;FINISH OLD WRITE BUSINESS
+ 511: 4170+17	ED9A  CD49ED  		CALL	READ3		;READ NEW BUFFER
+ 512: 4187+5+6	ED9D  C0      		RET	NZ
+ 513: 4192+17	ED9E  CD5CEE  		CALL	WRITEHST
+ 514: 4209+10	EDA1  C9      		RET
+ 515:				;
+ 516:				;	START WRITING UNALLOCATED BLOCK BY SETTING PARAMETERS
+ 517:				;
+ 518: 4219+17	EDA2  CD2FEE  	UNALOC:	CALL	FLUSH		;FINISH ANY PREVIOUS DEBLOCKED WRITES
+ 519: 4236+19	EDA5  DD7E13  		LD	A,(IX+BLM)
+ 520: 4255+13	EDA8  32A2FD  		LD	(RCOUNT),A	;RCOUNT=SECTORS-PER-BLOCK MINUS 1
+ 521: 4268+16	EDAB  2A94FD  		ld	hl,(new)	;store params for computation of
+ 522: 4284+16	EDAE  22A0FD  		ld	(next),hl	; successive sector numbers in block
+ 523: 4300+12	EDB1  180A    		JR	UNAL3
+ 524:				;
+ 525:				;	ARRIVE HERE ON SUCCESSIVE WRITES TO UNALLOCATED BLOCK
+ 526:				;
+ 527: 4312+11	EDB3  35      	UNAL2:	DEC	(HL)		;RCOUNT = RCOUNT-1
+ 528: 4323+17	EDB4  CD1BEE  		CALL	HOSTCMP		;TEST IF STILL IN SAME HOST SECTOR
+ 529: 4340+7+5	EDB7  2814    		JR	Z,UNAL4		;PUT RECORD INTO BUFFER IF NOT FULL
+ 530:				
+ 531: 4347+17	EDB9  CD5CEE  		CALL	WRITEHST	;WRITE HOST SECTOR FROM BUFFER
+ 532: 4364+5+6	EDBC  C0      		RET	NZ		;EXIT IF DISK ERROR
+ 533:				
+ 534: 4369+13	EDBD  3AA3FD  	UNAL3:	LD	A,(SECTMP)	;ELSE COPY NEW DISK/TRACK/SECTOR
+ 535: 4382+13	EDC0  3299FD  		LD	(HOST),A	; TO HOST DISK PARAMETERS
+ 536: 4395+16	EDC3  2A95FD  		LD	HL,(NEW+1)
+ 537: 4411+16	EDC6  229AFD  		LD	(HOST+1),HL
+ 538: 4427+20	EDC9  DD229EFD		LD	(HSTDPH),IX	;STORE DPH POINTER FOR CALLS TO 'FLUSH'
+ 539: 4447+17	EDCD  CDF0ED  	UNAL4:	CALL	DEBLOCK		;MOVE 128 BYTES INTO BUFFER
+ 540: 4464+10	EDD0  21A0FD  		ld	hl,next
+ 541: 4474+11	EDD3  34      		inc	(hl)		;add 1 to current disk address to
+ 542: 4485+7	EDD4  7E      		ld	a,(hl)		; get next sector/track number in block
+ 543: 4492+19	EDD5  DDBE10  		cp	(ix+spt)
+ 544: 4511+7+5	EDD8  3806    		jr	c,unal5
+ 545: 4518+7+5	EDDA  2804    		jr	z,unal5
+ 546: 4525+10	EDDC  3601    		ld	(hl),1		;reset to sector# 1 and bump track#
+ 547: 4535+6	EDDE  23      		inc	hl
+ 548: 4541+11	EDDF  34      		inc	(hl)
+ 549: 4552+4	EDE0  AF      	unal5:	xor	a
+ 550: 4556+10	EDE1  C9      		RET			;RETURN WITH A=0 (NO ERRORS)
+ 551:				;
+ 552:				;
+ 553:				;	TRANSLATE SECTOR# TO HOST DISK EQUIVALENT
+ 554:				;
+ 555:     -	EDE2          	PHYSECT:
+ 556: 4566+4	EDE2  47      		LD	B,A		;LOAD B WITH SHIFT COUNT (RANGE 1..3)
+ 557: 4570+13	EDE3  3A94FD  		LD	A,(SECTOR)
+ 558: 4583+4	EDE6  3D      		DEC	A		;REMOVE +1 BIAS FROM SECTOR NUMBERS
+ 559: 4587+8	EDE7  CB3F    	PHSEC2:	SRL	A
+ 560: 4595+8+5	EDE9  10FC    		DJNZ	PHSEC2
+ 561: 4603+4	EDEB  3C      		INC	A		;REINSTATE +1 BIAS TO SECTOR#
+ 562: 4607+13	EDEC  32A3FD  		LD	(SECTMP),A	;SAVE FOR BUFFER RANGE TEST
+ 563: 4620+10	EDEF  C9      		RET
+ 564:				;
+ 565:				;
+ 566:				;
+ 567:     -	EDF0          	DEBLOCK:
+ 568: 4630+13	EDF0  3A94FD  		LD	A,(SECTOR)
+ 569: 4643+4	EDF3  3D      		DEC	A		;REMOVE SECTOR NUMBER +1 BIAS
+ 570: 4647+19	EDF4  DDA620  		AND	(IX+SECMSK)	;MASK SECTOR# OFF TO GET BUFFER INDEX
+ 571: 4666+7	EDF7  2600    		LD	H,0
+ 572: 4673+4	EDF9  6F      		LD	L,A
+ 573: 4677+11	EDFA  29      		ADD	HL,HL
+ 574: 4688+11	EDFB  29      		ADD	HL,HL
+ 575: 4699+11	EDFC  29      		ADD	HL,HL
+ 576: 4710+11	EDFD  29      		ADD	HL,HL
+ 577: 4721+11	EDFE  29      		ADD	HL,HL
+ 578: 4732+11	EDFF  29      		ADD	HL,HL
+ 579: 4743+11	EE00  29      		ADD	HL,HL
+ 580: 4754+10	EE01  0100F9  		LD	BC,BIGBUF
+ 581: 4764+11	EE04  09      		ADD	HL,BC		;HL = HOST BUFFER ADDRESS
+ 582: 4775+20	EE05  ED5B97FD		LD	DE,(POINTR)	;DE = DMA ADDRESS FROM BDOS
+ 583: 4795+13	EE09  3AA6FD  		LD	A,(DIR)
+ 584: 4808+4	EE0C  B7      		OR	A
+ 585: 4812+7+5	EE0D  2006    		JR	NZ,DEBLK2	;SKIP IF READ
+ 586: 4819+7	EE0F  3E01    		LD	A,1
+ 587: 4826+13	EE11  32A5FD  		LD	(WRTACT),A	;INDICATE BUFFERED WRITE IS ACTIVE
+ 588: 4839+4	EE14  EB      		EX	DE,HL		;SOURCE/DEST SWAP
+ 589: 4843+10	EE15  018000  	DEBLK2:	LD	BC,128
+ 590: 4853+16+5	EE18  EDB0    		LDIR
+ 591: 4869+10	EE1A  C9      		RET
+ 592:				;
+ 593:				;
+ 594:				
+ 596:				;
+ 597:				;
+ 598:     -	EE1B          	HOSTCMP:
+ 599: 4879+10	EE1B  2199FD  		LD	HL,HOST		;POINT TO HOST DISK/TRACK/SECTOR
+ 600: 4889+13	EE1E  3AA3FD  		LD	A,(SECTMP)
+ 601: 4902+7	EE21  BE      		CP	(HL)		;COMPARE SECTOR# TO SECTOR @ HL
+ 602: 4909+5+6	EE22  C0      		RET	NZ		;EXIT IF NOT THE SAME
+ 603: 4914+6	EE23  23      		INC	HL
+ 604: 4920+13	EE24  3A95FD  		LD	A,(TRACK)
+ 605: 4933+7	EE27  BE      		CP	(HL)		;COMPARE TRACK# TO TRACK @ HL
+ 606: 4940+5+6	EE28  C0      		RET	NZ		;EXIT IF NOT THE SAME
+ 607: 4945+6	EE29  23      		INC	HL
+ 608: 4951+13	EE2A  3A96FD  		LD	A,(DRIVE)
+ 609: 4964+7	EE2D  BE      		CP	(HL)		;COMPARE DISK# TO DISK @ HL
+ 610: 4971+10	EE2E  C9      		RET
+ 611:				;
+ 612:				;
+ 613:				;
+ 614:				;
+ 615:     -	EE2F          	FLUSH:
+ 616: 4981+4	EE2F  AF      		XOR	A
+ 617: 4985+13	EE30  32A4FD  		LD	(RDACT),A	;FLAG BUFFERED READ AS INACTIVE
+ 618: 4998+13	EE33  32A2FD  		LD	(RCOUNT),A	;TERMINATE ANY WRITE TO UNALLOCATED
+ 619: 5011+13	EE36  3AA5FD  		LD	A,(WRTACT)
+ 620: 5024+4	EE39  B7      		OR	A
+ 621: 5028+5+6	EE3A  C8      		RET	Z
+ 622:				
+ 623: 5033+15	EE3B  DDE5    		PUSH	IX		;SAVE CURRENT DPH POINTER IN IX
+ 624: 5048+20	EE3D  DD2A9EFD		LD	IX,(HSTDPH)	;LOAD RIGHT POINTER FOR STUFF IN BUFFER
+ 625: 5068+17	EE41  CD5CEE  		CALL	WRITEHST	;WRITE BUFFER ONTO HOST DISK
+ 626: 5085+14	EE44  DDE1    		POP	IX		;RESTORE DPH POINTER BEFORE GOING BACK
+ 627: 5099+10	EE46  C9      		RET
+ 628:				
+ 630:				;********************************************************
+ 631:				;*							*
+ 632:				;*	HOST DISK SELECT/SEEK/READ/WRITE ROUTINE	*
+ 633:				;*							*
+ 634:				;********************************************************
+ 635:				;
+ 636:				;
+ 637:				;
+ 638:				;
+ 639:				;
+ 640:     -	EE47          	READHST:
+ 641: 5109+10	EE47  2100F9  		LD	HL,BIGBUF
+ 642: 5119+16	EE4A  229CFD  		LD	(HSTPTR),HL
+ 643: 5135+7	EE4D  3E01    		LD	A,1
+ 644: 5142+13	EE4F  32A4FD  		LD	(RDACT),A
+ 645: 5155+17	EE52  CD75EE  		CALL	DOIT		;READ SECTOR FROM DISK
+ 646: 5172+5+6	EE55  C8      		RET	Z
+ 647: 5177+10	EE56  21A4FD  		LD	HL,RDACT
+ 648: 5187+10	EE59  3600    		LD	(HL),0		;CLEAR FLAG IF DISK READ ERROR
+ 649: 5197+10	EE5B  C9      		RET
+ 650:				;
+ 651:				;
+ 652:				;
+ 653:     -	EE5C          	WRITEHST:
+ 654: 5207+10	EE5C  2100F9  		LD	HL,BIGBUF
+ 655: 5217+16	EE5F  229CFD  		LD	(HSTPTR),HL
+ 656: 5233+4	EE62  AF      		XOR	A
+ 657: 5237+13	EE63  32A5FD  		LD	(WRTACT),A
+ 658: 5250+17	EE66  CD75EE  		CALL	DOIT		;WRITE SECTOR TO DISK
+ 659: 5267+10	EE69  C9      		RET
+ 660:				;
+ 661:				;
+ 662:				;
+ 663:     -	EE6A          	DO128:
+ 664: 5277+10	EE6A  2194FD  		LD	HL,NEW
+ 665: 5287+10	EE6D  1199FD  		LD	DE,HOST
+ 666: 5297+10	EE70  010500  		LD	BC,5
+ 667: 5307+16+5	EE73  EDB0    		LDIR			;FALL THROUGH INTO 'DOIT'
+ 668:				;
+ 669:     -	EE75          	DOIT:
+ 670: 5323+4	EE75  B7      		OR	A		;TEST DIRECTION   1=READ  0=WRITE
+ 671: 5327+7+5	EE76  2804    		JR	Z,DOIT2
+ 672: 5334+7	EE78  3E01    		LD	A,GETSEC
+ 673: 5341+12	EE7A  1802    		JR	DISKOP
+ 674:				;
+ 675: 5353+7	EE7C  3E02    	DOIT2:	LD	A,PUTSEC
+ 676:				;
+ 677:				;	... MASTER DISK READ/WRITE ROUTINE ...
+ 678:				;
+ 679:				;	CALL WITH IX POINTING TO DISK PARAMETER TABLES
+ 680:				;
+ 681:     -	EE7E          	DISKOP:
+ 682: 5360+13	EE7E  324000  		LD	(IOCB+DSKOP),A	;STORE COMMAND BYTE FOR DISKOP
+ 683: 5373+13	EE81  3AF0EE  		LD	A,(ONEDSK)
+ 684: 5386+4	EE84  B7      		OR	A		;TEST FOR SINGLE DRIVE SYSTEM
+ 685: 5390+7+5	EE85  281B    		JR	Z,DISKO2	;JUMP IF MULTIPLE DRIVES
+ 686:				
+ 687: 5397+4	EE87  AF      		XOR	A
+ 688: 5401+13	EE88  324100  		LD	(IOCB+DSKDRV),A	;SELECT DRIVE ZERO ALWAYS
+ 689: 5414+13	EE8B  3A9BFD  		LD	A,(HSTDSK)
+ 690: 5427+10	EE8E  21A7FD  		LD	HL,OLDDSK
+ 691: 5437+7	EE91  BE      		CP	(HL)		;COMPARE LAST LOGICAL DRIVE# TO HSTDSK
+ 692: 5444+7+5	EE92  2814    		JR	Z,DISKO3	;JUMP IF STILL ACCESSING SAME ONE
+ 693:				
+ 694: 5451+7	EE94  77      		LD	(HL),A		;ELSE STORE NEW LOGICAL DRIVE#
+ 695: 5458+7	EE95  C641    		ADD	A,'A'
+ 696: 5465+13	EE97  3288EF  		LD	(SWAP+9),A
+ 697: 5478+10	EE9A  217FEF  		LD	HL,SWAP
+ 698: 5488+17	EE9D  CD36EF  		CALL	REP5B		;DISPLAY 'SWAP DISKS' MESSAGE
+ 699: 5505+12	EEA0  1806    		JR	DISKO3
+ 700:				;
+ 701: 5517+13	EEA2  3A9BFD  	DISKO2:	LD	A,(HSTDSK)	;SELECT DRIVE FROM 'HSTDSK'
+ 702: 5530+13	EEA5  324100  		LD	(IOCB+DSKDRV),A
+ 703: 5543+13	EEA8  3A9AFD  	DISKO3:	LD	A,(HSTTRK)
+ 704: 5556+19	EEAB  DD4623  		LD	B,(IX+NTRACKS)
+ 705: 5575+4	EEAE  04      		INC	B		;TEST IF 'NTRACKS' PARAM HAS BEEN SET
+ 706: 5579+4	EEAF  05      		DEC	B
+ 707: 5583+7+5	EEB0  2809    		JR	Z,DISKO4	;SKIP SIDE# TEST CODE IF B=0
+ 708: 5590+4	EEB2  B8      		CP	B
+ 709: 5594+7+5	EEB3  3806    		JR	C,DISKO4	;JUMP IF TRACK IS ON FIRST SIDE OF DISK
+ 710: 5601+4	EEB5  90      		SUB	B
+ 711: 5605+10	EEB6  214100  		LD	HL,IOCB+DSKDRV
+ 712: 5615+15	EEB9  CBFE    		SET	7,(HL)		;SELECT FLIP SIDE OF DISK
+ 713: 5630+13	EEBB  324200  	DISKO4:	LD	(IOCB+DSKTRK),A	;STORE TRACK NUMBER
+ 714: 5643+13	EEBE  3A99FD  		LD	A,(HSTSEC)
+ 715: 5656+20	EEC1  DDCB244E		BIT	1,(IX+FLAGS)
+ 716: 5676+7+5	EEC5  2801    		JR	Z,DISKO5	;JUMP IF NO SECTOR# ZERO ON DRIVE
+ 717: 5683+4	EEC7  3D      		DEC	A		;ELSE MAKE PHYSICAL SECTOR# ONE LESS
+ 718: 5687+13	EEC8  324300  	DISKO5:	LD	(IOCB+DSKSEC),A	;STORE SECTOR NUMBER
+ 719: 5700+16	EECB  2A9CFD  		LD	HL,(HSTPTR)
+ 720: 5716+16	EECE  224400  		LD	(IOCB+DSKPTR),HL ;STORE DISK I/O POINTER
+ 721: 5732+19	EED1  DD6E21  		LD	L,(IX+SECLEN)
+ 722: 5751+19	EED4  DD6622  		LD	H,(IX+SECLEN+1)
+ 723: 5770+16	EED7  224600  		LD	(IOCB+DSKAUX),HL ;STORE SECTOR LENGTH
+ 724: 5786+15	EEDA  DDE5    	DISKO6:	PUSH	IX
+ 725: 5801+14	EEDC  DD214000		LD	IX,IOCB
+ 726: 5815+17	EEE0  CD0FF0  		CALL	DISKDVR		;CALL PHYSICAL DISK I/O HANDLER
+ 727: 5832+14	EEE3  DDE1    		POP	IX
+ 728: 5846+13	EEE5  3A4800  		LD	A,(IOCB+DSKSTS)
+ 729: 5859+4	EEE8  B7      		OR	A
+ 730: 5863+5+6	EEE9  C8      		RET	Z		;EXIT IF OPERATION WAS SUCCESSFUL
+ 731:				
+ 732: 5868+17	EEEA  CDF1EE  		CALL	REPORT
+ 733: 5885+7+5	EEED  28EB    		JR	Z,DISKO6	;TRY AGAIN IF INDICATED
+ 734: 5892+10	EEEF  C9      		RET
+ 735:				;
+ 736:				;
+ 737:				;
+ 738:     -	EEF0  00      	ONEDSK:	DEFB	0		;ONE-DRIVE SYSTEM FLAG (0=MULTIPLE)
+ 739:				;
+ 740:				;
+ 741:				;
+ 742:     -	EEF1          	REPORT:
+ 743: 5902+4	EEF1  5F      		LD	E,A
+ 744: 5906+13	EEF2  3A9BFD  		LD	A,(HSTDSK)
+ 745: 5919+7	EEF5  C641    		ADD	A,'A'
+ 746: 5926+13	EEF7  3263EF  		LD	(DSKMSG+17),A
+ 747: 5939+10	EEFA  2152EF  		LD	HL,DSKMSG
+ 748: 5949+17	EEFD  CD48EF  		CALL	PMSG		;PRINT OUT START OF MESSAGE
+ 749: 5966+4	EF00  7B      		LD	A,E
+ 750: 5970+7	EF01  E6C0    		AND	11000000B	;MASK TO NOT-READY AND WRITE-PROTECT
+ 751: 5977+7+5	EF03  2021    		JR	NZ,REP5
+ 752:				
+ 753: 5984+4	EF05  7B      		LD	A,E
+ 754: 5988+17	EF06  CD8EEF  		CALL	PUTDEC		;PRINT ERROR CODE NUMBER
+ 755: 6005+17	EF09  CD48EF  		CALL	PMSG		;PRINT REST OF MESSAGE
+ 756: 6022+7	EF0C  0E74    		LD	C,'t'
+ 757: 6029+17	EF0E  CDA2EF  		CALL	OUTCHR
+ 758: 6046+13	EF11  3A9AFD  		LD	A,(HSTTRK)
+ 759: 6059+17	EF14  CD8EEF  		CALL	PUTDEC		;PRINT TRACK#
+ 760: 6076+7	EF17  0E73    		LD	C,'s'
+ 761: 6083+17	EF19  CDA2EF  		CALL	OUTCHR
+ 762: 6100+13	EF1C  3A99FD  		LD	A,(HSTSEC)
+ 763: 6113+17	EF1F  CD8EEF  		CALL	PUTDEC		;PRINT SECTOR#
+ 764: 6130+7	EF22  3E01    		LD	A,1
+ 765: 6137+4	EF24  B7      		OR	A
+ 766: 6141+10	EF25  C9      		RET
+ 767:				;
+ 768: 6151+17	EF26  CD48EF  	REP5:	CALL	PMSG		;PRINT REST OF MESSAGE
+ 769: 6168+8	EF29  CB7B    		BIT	7,E
+ 770: 6176+7+5	EF2B  2003    		JR	NZ,REP5A
+ 771: 6183+10	EF2D  2171EF  		LD	HL,WRTMSG
+ 772: 6193+17	EF30  CD48EF  	REP5A:	CALL	PMSG
+ 773: 6210+10	EF33  218AEF  		LD	HL,PROMPT
+ 774: 6220+17	EF36  CD48EF  	REP5B:	CALL	PMSG
+ 775: 6237+17	EF39  CD09EA  		CALL	IVEC		;LOOP FOR CONSOLE INPUT
+ 776: 6254+7	EF3C  FE03    		CP	'C'-64
+ 777: 6261+7+5	EF3E  2802    		JR	Z,REP6
+ 778: 6268+4	EF40  AF      		XOR	A
+ 779: 6272+10	EF41  C9      		RET
+ 780:				;
+ 781: 6282+4	EF42  AF      	REP6:	XOR	A
+ 782: 6286+13	EF43  320400  		LD	(IOBYTE+1),A	;CLEAR AUTO-LOG BYTE IF CTL-C ABORT
+ 783: 6299+4	EF46  3C      		INC	A
+ 784: 6303+10	EF47  C9      		RET			;RETURN PERMANENT BIOS ERROR
+ 785:				;
+ 786:				;
+ 787:				;
+ 788:				;	CHARACTER STRING OUTPUT ROUTINE. PRINTS ASCII DATA
+ 789:				;	POINTED TO BY HL UNTIL A DOLLAR SIGN IS ENCOUNTERED
+ 790:				;
+ 791: 6313+7	EF48  7E      	PMSG:	LD	A,(HL)		;HL POINTS TO ASCII STRING
+ 792: 6320+6	EF49  23      		INC	HL
+ 793: 6326+4	EF4A  B7      		OR	A		;TEST FOR BYTE EQUAL ZERO
+ 794: 6330+5+6	EF4B  C8      		RET	Z
+ 795: 6335+4	EF4C  4F      		LD	C,A		;PRINT CHARACTER IF NOT DOLLAR SIGN
+ 796: 6339+17	EF4D  CDA2EF  		CALL	OUTCHR
+ 797: 6356+12	EF50  18F6    		JR	PMSG
+ 798:				;
+ 799:				;
+ 800:				;
+ 801:				;	
+ 802:     -	0000          	NULL	EQU	00H		;NULL (END-OF-STRING INDICATOR)
+ 803:     -	0007          	BELL	EQU	07H
+ 804:     -	000A          	LF	EQU	0AH
+ 805:     -	000D          	CR	EQU	0DH
+ 806:					
+ 807:     -	EF52  0D0A    	DSKMSG:	DEFB	CR,LF
+ 808:     -	EF54  42494F53		DEFB	'BIOS error ',NULL,'on A: ',NULL
+	              20657272
+	              6F722000
+	              6F6E2041
+	              3A2000
+ 809:				;
+ 810:     -	EF67  6E6F7420	RDYMSG:	DEFB	'not ready',NULL
+	              72656164
+	              7900
+ 811:				;
+ 812:     -	EF71  77726974	WRTMSG:	DEFB	'write protect',NULL
+	              65207072
+	              6F746563
+	              7400
+ 813:				;
+ 814:     -	EF7F  0D0A    	SWAP:	DEFB	CR,LF
+ 815:     -	EF81  53656C65		DEFB	'Select A:'
+	              63742041
+	              3A
+ 816:     -	EF8A  203F0700	PROMPT:	DEFB	' ?',BELL,NULL
+ 817:				
+ 818:				;
+ 819:				;
+ 820:				;
+ 821:				;
+ 822:				;	PRINT CONTENTS OF A IN DECIMAL (RANGE 0..255)
+ 823:				;
+ 824:     -	EF8E          	PUTDEC:
+ 825: 6368+7	EF8E  1600    		LD	D,0		;SET UP LEADING ZERO SUPPRESSION
+ 826: 6375+7	EF90  0664    		LD	B,100
+ 827: 6382+17	EF92  CDAAEF  		CALL	PDIGIT		;PRINT HUNDREDS DIGIT
+ 828: 6399+7	EF95  060A    		LD	B,10
+ 829: 6406+17	EF97  CDAAEF  		CALL	PDIGIT		;PRINT TENS DIGIT
+ 830: 6423+17	EF9A  CD9FEF  		CALL	OUTNUM
+ 831: 6440+7	EF9D  3EF0    		LD	A,' '-'0'
+ 832: 6447+7	EF9F  C630    	OUTNUM:	ADD	A,'0'
+ 833: 6454+4	EFA1  4F      		LD	C,A
+ 834: 6458+11	EFA2  E5      	OUTCHR:	PUSH	HL
+ 835: 6469+11	EFA3  D5      		PUSH	DE
+ 836: 6480+17	EFA4  CD0CEA  		CALL	OVEC
+ 837: 6497+10	EFA7  D1      		POP	DE
+ 838: 6507+10	EFA8  E1      		POP	HL
+ 839: 6517+10	EFA9  C9      		RET
+ 840:				;
+ 841:				;
+ 842:     -	EFAA          	PDIGIT:
+ 843: 6527+7	EFAA  0EFF    		LD	C,-1
+ 844: 6534+4	EFAC  0C      	PDIG1:	INC	C
+ 845: 6538+4	EFAD  90      		SUB	B
+ 846: 6542+7+5	EFAE  30FC    		JR	NC,PDIG1
+ 847:				
+ 848: 6549+4	EFB0  80      		ADD	A,B
+ 849: 6553+11	EFB1  F5      		PUSH	AF
+ 850: 6564+4	EFB2  79      		LD	A,C
+ 851: 6568+4	EFB3  B7      		OR	A
+ 852: 6572+7+5	EFB4  2004    		JR	NZ,PDIG2
+ 853: 6579+4	EFB6  14      		INC	D
+ 854: 6583+4	EFB7  15      		DEC	D
+ 855: 6587+7+5	EFB8  2804    		JR	Z,PDIG3
+ 856: 6594+17	EFBA  CD9FEF  	PDIG2:	CALL	OUTNUM
+ 857: 6611+4	EFBD  14      		INC	D
+ 858: 6615+10	EFBE  F1      	PDIG3:	POP	AF
+ 859: 6625+10	EFBF  C9      		RET
+ 860:				;
+ 861:				;
+ 862:				;
+ 863:				;
+ 864:				;
+**** ..\src\atrbios.MAC ****
+ 369:				;
+ 370:				;
+ 371:				;	... printer i/o routines ...
+ 372:				;
+ 373:     -	EFC0          	PRINTER	EQU	$
+ 374:				;
+ 375:     -	EFC0          	LIST:
+ 376: 6635+13	EFC0  3A0300  		LD	A,(IOBYTE)
+ 377: 6648+4	EFC3  17      		RLA
+ 378: 6652+10	EFC4  D20CF0  		JP	NC,MONITOR+12	;goto console out if lst:=tty: or crt:
+ 379: 6662+4	EFC7  17      		RLA
+ 380: 6666+7+5	EFC8  301C    		JR	NC,PARALLEL	;goto parallel out if lst:=lpt:
+ 381:				;
+ 382:				;	serial output with both hardwired and xonxoff handshake
+ 383:				;
+ 384:     -	EFCA          	SERIAL:
+ 385: 6673+16	EFCA  2A33EA  		LD	HL,(TXMASK)
+ 386: 6689+11	EFCD  DB50    	SERL2:	IN	A,(SERIN)
+ 387: 6700+4	EFCF  AD      		XOR	L		;set polarities of bits from rs232
+ 388: 6704+4	EFD0  A4      		AND	H		;mask to bits of interest
+ 389: 6708+7+5	EFD1  20FA    		JR	NZ,SERL2	;loop till ready to transmit
+ 390:				
+ 391: 6715+17	EFD3  CD12F7  		CALL	OVRLAY+18	;output character to rs232 port
+ 392: 6732+10	EFD6  C9      	XONXOF:	RET			;put nop here to enable xonxoff
+ 393:				
+ 394: 6742+17	EFD7  CD09F7  		CALL	OVRLAY+9	;test for rs232 data available
+ 395: 6759+5+6	EFDA  C8      		RET	Z		;exit if nothing there
+ 396:				
+ 397: 6764+17	EFDB  CD0FF7  		CALL	OVRLAY+15
+ 398: 6781+8	EFDE  CBBF    		RES	7,A
+ 399: 6789+7	EFE0  FE13    		CP	'S'-64		;else get char and test if ctl-s
+ 400: 6796+5+6	EFE2  C0      		RET	NZ		;exit if no xoff received
+ 401:				
+ 402: 6801+10	EFE3  C30FF7  		JP	OVRLAY+15	;else hang till another character
+ 403:				;
+ 404:				;
+ 405:				;
+ 406:				;	parallel output via entry points in monitor
+ 407:				;
+ 408:     -	EFE6          	PARALLEL:
+ 409: 6811+11	EFE6  C5      		PUSH	BC
+ 410: 6822+17	EFE7  CD15F0  	PARAL2:	CALL	MONITOR+21	;call rom parallel output ready
+ 411: 6839+7+5	EFEA  20FB    		JR	NZ,PARAL2
+ 412: 6846+10	EFEC  C1      		POP	BC
+ 413: 6856+10	EFED  C312F0  		JP	MONITOR+18	;call rom printer output
+ 414:				;
+ 415:				;
+ 416:				;
+ 417:				;
+ 418:     -	0770          		.DEPHASE
+ 419:				;
+ 420:     -	0780          		ORG	TPA+128+(6*256)
+ 421:     -	F700          		.PHASE	OVRLAY		;assemble rs232 port drivers here
+ 422:				;
+ 423:				;
+ 424:				;	... jump vectors for character i/o module ...
+ 425:				;
+ 426: 6866+10	F700  C32DF8  		JP	CONST		;console status via iobyte
+ 427: 6876+10	F703  C342F8  		JP	CONIN		;console input via iobyte
+ 428: 6886+10	F706  C355F8  		JP	CONOUT		;console output via iobyte
+ 429: 6896+10	F709  C315F7  		JP	COMSTAT		;rs232 port status
+ 430: 6906+10	F70C  C3EFF7  		JP	COMINIT		;rs232 port initialize
+ 431: 6916+10	F70F  C338F7  		JP	COMINP		;rs232 character input
+ 432: 6926+10	F712  C39AF7  		JP	COMOUT		;rs232 character output
+ 433:				;
+ 434:				;
+ 435:				;
+ 436:     -	F715          	COMSTAT:
+ 437: 6936+13	F715  3A37EA  		LD	A,(RXDAV)
+ 438: 6949+4	F718  B7      		OR	A
+ 439: 6953+5+6	F719  C8      		RET	Z		;return a=0 if no data available
+ 440:				
+ 441: 6958+13	F71A  3A35EA  		LD	A,(RXDATA)
+ 442: 6971+4	F71D  4F      		LD	C,A		;save character in c
+ 443: 6975+17	F71E  CD25F7  		CALL	PCHECK		;go derrive parity for character
+ 444: 6992+4	F721  A9      		XOR	C		;compare before and after pictures
+ 445: 6996+7	F722  F601    		OR	00000001B
+ 446: 7003+10	F724  C9      		RET			;msb=1 if parity err, lsb=1 forces <> 0
+ 447:				;
+ 448:				;
+ 449:				;
+ 450:				;
+ 451:     -	F725          	PCHECK:
+ 452: 7013+10	F725  2136EA  		LD	HL,COMCTL	;prepare to derrive parity bit for tx
+ 453: 7023+12	F728  CB4E    		BIT	1,(HL)
+ 454: 7035+5+6	F72A  C8      		RET	Z		;exit with a unchanged if parity off
+ 455:				
+ 456: 7040+7	F72B  E67F    		AND	01111111B	;else clear bit 7 and determine parity
+ 457: 7047+10	F72D  E232F7  		JP	PO,PCHK2
+ 458: 7057+8	F730  CBFF    		SET	7,A		;make bit right for odd parity
+ 459: 7065+12	F732  CB46    	PCHK2:	BIT	0,(HL)
+ 460: 7077+5+6	F734  C0      		RET	NZ		;exit if odd parity is selected
+ 461:				
+ 462: 7082+7	F735  EE80    		XOR	10000000B	;else filp bit for even parity
+ 463: 7089+10	F737  C9      		RET
+ 464:				;
+ 465:				;
+ 466:				;
+ 467:				;
+ 468:     -	F738          	COMINP:
+ 469: 7099+13	F738  3A37EA  		LD	A,(RXDAV)
+ 470: 7112+4	F73B  B7      		OR	A
+ 471: 7116+7+5	F73C  28FA    		JR	Z,COMINP	;loop till 'rxdata' is non-zero
+ 472:				
+ 473: 7123+4	F73E  AF      		XOR	A
+ 474: 7127+13	F73F  3237EA  		LD	(RXDAV),A	;then set byte to zero for next time
+ 475: 7140+13	F742  3A35EA  		LD	A,(RXDATA)
+ 476: 7153+10	F745  2136EA  		LD	HL,COMCTL
+ 477: 7163+12	F748  CB4E    		BIT	1,(HL)		;test parity enable bit in control word
+ 478: 7175+5+6	F74A  C8      		RET	Z		;exit with bit 7 intact if disabled
+ 479:				
+ 480: 7180+8	F74B  CBBF    		RES	7,A		;else clear parity bit before return
+ 481: 7188+10	F74D  C9      		RET
+ 482:				;
+ 483:				;
+ 484:				;
+ 485:				;
+ 486:				;
+ 487:				;	... interrupt for serial input start bit ...
+ 488:				;
+ 489:     -	F74E          	SBIT:
+ 490: 7198+11	F74E  F5      		PUSH	AF
+ 491: 7209+7	F74F  3EA7    		LD	A,10100111B
+ 492:     -	F750          	DMODE	EQU	$-1		;ctc cntrl word for data bit interrupt
+ 493: 7216+11	F751  D382    		OUT	(CTC2),A	;start baudrate interrupt
+ 494: 7227+7	F753  3E0D    		LD	A,13
+ 495:     -	F754          	DBAUD	EQU	$-1		;count modulus for data baudrate
+ 496: 7234+11	F755  D382    		OUT	(CTC2),A	;program baudrate divide ratio
+ 497: 7245+7	F757  3E65    		LD	A,LOW DBIT	;set vector for data bit interrupts
+ 498: 7252+13	F759  3214FF  		LD	(CTCVEC+4),A
+ 499: 7265+7	F75C  3E7F    		LD	A,01111111B
+ 500: 7272+13	F75E  326AF7  	SBIT2:	LD	(RXTEMP),A
+ 501: 7285+10	F761  F1      		POP	AF
+ 502: 7295+4	F762  FB      		EI
+ 503: 7299+14	F763  ED4D    		RETI
+ 504:				;
+ 505:				;
+ 506:				;
+ 507:				;	... interrupt for serial input data bits ...
+ 508:				;
+ 509:     -	F765          	DBIT:
+ 510: 7313+11	F765  F5      		PUSH	AF
+ 511: 7324+11	F766  DB50    		IN	A,(SERIN)	;read rs232 input data port
+ 512: 7335+4	F768  17      		RLA
+ 513: 7339+7	F769  3E00    		LD	A,NULL
+ 514:     -	F76A          	RXTEMP	EQU	$-1
+ 515: 7346+4	F76B  1F      		RRA			;convert data stream into parallel
+ 516: 7350+7+5	F76C  38F0    		JR	C,SBIT2		;jump if not last bit in word
+ 517:				
+ 518: 7357+13	F76E  3235EA  		LD	(RXDATA),A	;store received data
+ 519: 7370+7	F771  3E7A    		LD	A,LOW XBIT	;set vector for stop bit interrupt
+ 520: 7377+13	F773  3214FF  		LD	(CTCVEC+4),A
+ 521: 7390+10	F776  F1      		POP	AF
+ 522: 7400+4	F777  FB      		EI
+ 523: 7404+14	F778  ED4D    		RETI
+ 524:				;
+ 525:				;
+ 526:				;
+ 527:				;
+ 528:				;	... interrupt for serial input stop bit ...
+ 529:				;
+ 530:     -	F77A          	XBIT:
+ 531: 7418+11	F77A  F5      		PUSH	AF
+ 532: 7429+7	F77B  3EAF    		LD	A,10101111B
+ 533:     -	F77C          	SMODE	EQU	$-1		;ctc mode for start bit interrupt
+ 534: 7436+11	F77D  D382    		OUT	(CTC2),A	;enable interrupt from start bit again
+ 535: 7447+7	F77F  3E06    		LD	A,13/2
+ 536:     -	F780          	SBAUD	EQU	$-1		;modulus for 1/2 baud time
+ 537: 7454+11	F781  D382    		OUT	(CTC2),A
+ 538: 7465+7	F783  3E4E    		LD	A,LOW SBIT	;set vector back to start bit routine
+ 539: 7472+13	F785  3214FF  		LD	(CTCVEC+4),A
+ 540: 7485+7	F788  3E07    	XBIT1:	LD	A,XBIT2-XBIT1-2	;set to 'jr' if rx low at init time
+ 541: 7492+13	F78A  3237EA  		LD	(RXDAV),A
+ 542: 7505+10	F78D  F1      		POP	AF
+ 543: 7515+4	F78E  FB      		EI
+ 544: 7519+14	F78F  ED4D    		RETI			;takes 80 clock cycles
+ 545:				;
+ 546:				;
+ 547: 7533+7	F791  3E3E    	XBIT2:	LD	A,3EH
+ 548: 7540+13	F793  3288F7  		LD	(XBIT1),A	;suff load acc immediate opcode
+ 549: 7553+10	F796  F1      		POP	AF
+ 550: 7563+4	F797  FB      		EI
+ 551: 7567+14	F798  ED4D    		RETI			;next rx character will be for real
+ 552:				;
+ 553:				;
+ 554:				;
+ 555:				;
+ 556:     -	F79A          	COMOUT:
+ 557: 7581+4	F79A  79      		LD	A,C
+ 558: 7585+17	F79B  CD25F7  		CALL	PCHECK		;derrive parity for character in c
+ 559: 7602+4	F79E  4F      		LD	C,A
+ 560: 7606+10	F79F  2112FF  		LD	HL,CTCVEC+2
+ 561: 7616+7	F7A2  7E      	CMOUT2:	LD	A,(HL)
+ 562: 7623+4	F7A3  3C      		INC	A		;loop till tx ctc turns itself off
+ 563: 7627+7+5	F7A4  20FC    		JR	NZ,CMOUT2	;(interrupt vector lsb set=ffh)
+ 564:				
+ 565: 7634+4	F7A6  F3      		DI
+ 566: 7638+7	F7A7  5E      		LD	E,(HL)		;save current ctc1 interrupt vector
+ 567: 7645+10	F7A8  36BE    		LD	(HL),LOW STARBIT
+ 568: 7655+6	F7AA  23      		INC	HL
+ 569: 7661+7	F7AB  56      		LD	D,(HL)
+ 570: 7668+10	F7AC  36F7    		LD	(HL),HIGH STARBIT
+ 571: 7678+6	F7AE  2B      		DEC	HL
+ 572: 7684+7	F7AF  0608    		LD	B,8
+ 573: 7691+13	F7B1  3A50F7  		LD	A,(DMODE)
+ 574: 7704+11	F7B4  D381    		OUT	(CTC1),A	;program ctc1 to interrupt at bit rate
+ 575: 7715+13	F7B6  3A54F7  		LD	A,(DBAUD)
+ 576: 7728+11	F7B9  D381    		OUT	(CTC1),A	;set baudrate for transmit
+ 577: 7739+4	F7BB  FB      		EI
+ 578: 7743+12	F7BC  18FE    		JR	$		;spin here till interrupts get us out
+ 579:				;
+ 580:				;
+ 581:				;
+ 582:				;
+ 583:				;	... damn fast transmit interrupts ...
+ 584:				;
+ 585:				;	hl ... points to lsb of interrupt vector table for ctc1
+ 586:				;	de ... holds copy of previous ctc1 interrupt vector
+ 587:				;	 b ... used for djnz to count bits
+ 588:				;	 c ... used to pass character to irq
+ 589:				;
+ 590:				;
+ 591:     -	F7BE          	STARBIT:
+ 592: 7755+4	F7BE  AF      		XOR	A
+ 593: 7759+11	F7BF  D351    		OUT	(SEROUT),A	;send start bit
+ 594: 7770+10	F7C1  36C6    		LD	(HL),LOW DATBIT	;fix baudrate interrupt vector
+ 595: 7780+4	F7C3  FB      		EI
+ 596: 7784+14	F7C4  ED4D    		RETI			;return to idle loop
+ 597:				;
+ 598:				;
+ 599:				;
+ 600:     -	F7C6          	DATBIT:
+ 601: 7798+4	F7C6  79      		LD	A,C
+ 602: 7802+11	F7C7  D351    		OUT	(SEROUT),A	;send next data bit
+ 603: 7813+8	F7C9  CB19    		RR	C		;then another lsb
+ 604: 7821+8+5	F7CB  1002    		DJNZ	DATB2		;decrement and skip if not last bit
+ 605:				
+ 606: 7829+10	F7CD  36D2    		LD	(HL),LOW STOPBIT ;then fix vector for stop interrupt
+ 607: 7839+4	F7CF  FB      	DATB2:	EI
+ 608: 7843+14	F7D0  ED4D    		RETI			;return to idle loop
+ 609:				;
+ 610:				;
+ 611:				;
+ 612:     -	F7D2          	STOPBIT:
+ 613: 7857+7	F7D2  3EFF    		LD	A,255
+ 614: 7864+11	F7D4  D351    		OUT	(SEROUT),A	;send stop bit now
+ 615: 7875+10	F7D6  36DB    		LD	(HL),LOW EXITBIT
+ 616: 7885+4	F7D8  FB      		EI
+ 617: 7889+14	F7D9  ED4D    		RETI			;next interrupt is the finish
+ 618:				;
+ 619:				;
+ 620:				;
+ 621:     -	F7DB          	EXITBIT:
+ 622: 7903+7	F7DB  3E07    		LD	A,00000111B
+ 623: 7910+11	F7DD  D381    		OUT	(CTC1),A	;stop tx baudrate interrupt
+ 624: 7921+7	F7DF  3E1A    		LD	A,26
+ 625: 7928+11	F7E1  D381    		OUT	(CTC1),A	;set console port to 9600
+ 626: 7939+7	F7E3  73      		LD	(HL),E		;set irq vector to indicate idle
+ 627: 7946+6	F7E4  23      		INC	HL
+ 628: 7952+7	F7E5  72      		LD	(HL),D		;restore old ctc1 interrupt vector
+ 629: 7959+4	F7E6  FB      		EI
+ 630: 7963+10	F7E7  E1      		POP	HL		;discard irq return address and return
+ 631: 7973+14	F7E8  ED4D    		RETI			; to second address on stack
+ 632:				;
+ 633:				;
+ 634:				;
+ 635:				;
+ 636:				;
+ 637:     -	F7EA          	REINIT:
+ 638: 7987+17	F7EA  CD0000  		CALL	0000H		;address filled in at cboot
+ 639: 8004+12	F7ED  1819    		JR	ZOOP
+ 640:				;
+ 641:				;
+ 642:     -	F7EF          	COMINIT:
+ 643: 8016+4	F7EF  78      		LD	A,B		;baudrate modulus is passed in b
+ 644: 8020+13	F7F0  3254F7  		LD	(DBAUD),A	;store number as data bit time const
+ 645: 8033+8	F7F3  CB3F    		SRL	A
+ 646: 8041+13	F7F5  3280F7  		LD	(SBAUD),A	;store 1/2 of that for start bit delay
+ 647:				
+ 648: 8054+4	F7F8  79      		LD	A,C
+ 649: 8058+13	F7F9  3236EA  		LD	(COMCTL),A	;save control word for parity stuff
+ 650: 8071+7	F7FC  E620    		AND	00100000B	;use bit 5 of c as ctc prescale bit
+ 651: 8078+7	F7FE  F687    		OR	10000111B
+ 652: 8085+13	F800  3250F7  		LD	(DMODE),A	;store data bit control byte
+ 653: 8098+7	F803  F608    		OR	00001000B
+ 654: 8105+13	F805  327CF7  		LD	(SMODE),A	;store start bit control byte
+ 655:				
+ 656: 8118+4	F808  F3      	ZOOP:	DI
+ 657: 8122+11	F809  DB50    		IN	A,(SERIN)
+ 658: 8133+4	F80B  17      		RLA
+ 659: 8137+7+5	F80C  3804    		JR	C,ZOOP2		;jump if serial input is high (mark)
+ 660: 8144+7	F80E  3E18    		LD	A,18H		;'jr' unconditional opcode byte
+ 661: 8151+12	F810  1802    		JR	ZOOP3		; forces first rx to be discarded
+ 662:				;
+ 663: 8163+7	F812  3E3E    	ZOOP2:	LD	A,3EH		;load acc immediate opcode
+ 664: 8170+13	F814  3288F7  	ZOOP3:	LD	(XBIT1),A
+ 665: 8183+13	F817  3A7CF7  		LD	A,(SMODE)
+ 666: 8196+11	F81A  D382    		OUT	(CTC2),A
+ 667: 8207+13	F81C  3A80F7  		LD	A,(SBAUD)
+ 668: 8220+11	F81F  D382    		OUT	(CTC2),A	;re-init modem port rx interrupts
+ 669: 8231+10	F821  214EF7  		LD	HL,SBIT
+ 670: 8241+16	F824  2214FF  		LD	(CTCVEC+4),HL
+ 671: 8257+4	F827  AF      		XOR	A
+ 672: 8261+13	F828  3235EA  		LD	(RXDATA),A
+ 673: 8274+4	F82B  FB      		EI
+ 674: 8278+10	F82C  C9      		RET
+ 675:				;
+ 676:				;
+ 677:				;
+ 678:				;	... character i/o routines for console ...
+ 679:				;
+ 680:				;
+ 681:				;
+ 682:     -	F82D          	CONST:
+ 683: 8288+13	F82D  3A0300  		LD	A,(IOBYTE)
+ 684: 8301+8	F830  CB4F    		BIT	1,A
+ 685: 8309+7+5	F832  2007    		JR	NZ,CONST2
+ 686:				
+ 687: 8316+17	F834  CD06F0  		CALL	MONITOR+6	;call console status if con:=tty:/crt:
+ 688: 8333+5+6	F837  C8      		RET	Z
+ 689:				
+ 690: 8338+7	F838  3EFF    		LD	A,255
+ 691: 8345+10	F83A  C9      		RET
+ 692:				;
+ 693: 8355+17	F83B  CD09F7  	CONST2:	CALL	OVRLAY+9	;call rs232 status if con:=bat:/uc1:
+ 694: 8372+5+6	F83E  C8      		RET	Z
+ 695:				
+ 696: 8377+7	F83F  3EFF    		LD	A,255
+ 697: 8384+10	F841  C9      		RET
+ 698:				;
+ 699:				;
+ 700:				;
+ 701:				;
+ 702:     -	F842          	CONIN:
+ 703: 8394+13	F842  3A0300  		LD	A,(IOBYTE)
+ 704: 8407+8	F845  CB4F    		BIT	1,A
+ 705: 8415+7+5	F847  2006    		JR	NZ,CONIN2
+ 706:				
+ 707: 8422+17	F849  CD09F0  		CALL	MONITOR+9
+ 708: 8439+8	F84C  CBBF    		RES	7,A
+ 709: 8447+10	F84E  C9      		RET
+ 710:				;
+ 711: 8457+17	F84F  CD0FF7  	CONIN2:	CALL	OVRLAY+15	;call rs232 input if con:=bat:/uc1:
+ 712: 8474+8	F852  CBBF    		RES	7,A
+ 713: 8482+10	F854  C9      		RET
+ 714:				;
+ 715:				;
+ 716:				;
+ 717:     -	F855          	CONOUT:
+ 718: 8492+13	F855  3A0300  		LD	A,(IOBYTE)
+ 719: 8505+8	F858  CB4F    		BIT	1,A
+ 720: 8513+7+5	F85A  2009    		JR	NZ,CNOUT2
+ 721:				
+ 722: 8520+4	F85C  1F      		RRA
+ 723: 8524+11	F85D  C5      		PUSH	BC
+ 724: 8535+10+7	F85E  D4C0EF  		CALL	NC,LIST		;echo to printer if con:=tty:
+ 725: 8545+10	F861  C1      		POP	BC
+ 726: 8555+10	F862  C30CF0  		JP	MONITOR+12	;goto console out for con:=tty:/crt:
+ 727:				;
+ 728: 8565+4	F865  1F      	CNOUT2:	RRA
+ 729: 8569+10	F866  D20FEA  		JP	NC,LVEC		;goto printer output if con:=bat:
+ 730:				
+ 731: 8579+10	F869  C312F7  		JP	OVRLAY+18	;else goto rs232 out for con:=uc1:
+ 732:				;
+ 733:				;
+ 734:				;
+ 735:				;
+ 736:     -	08EC          		.DEPHASE
+ 737:				;
+ 738:     -	0900          		ORG	TPA+128+(6*256)+(3*128)
+ 739:				
+ 740:     -	0900  2A2A2A2A		DEFB	'*****************************',CR,LF
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A0D0A
+ 741:     -	091F  2A2A2020		DEFB	'**    CP/M version 2.2     **',CR,LF
+	              20204350
+	              2F4D2076
+	              65727369
+	              6F6E2032
+	              2E322020
+	              2020202A
+	              2A0D0A
+ 742:     -	093E  2A2A2066		DEFB	'** for ATR8000 27-April-84 **',CR,LF
+	              6F722041
+	              54523830
+	              30302032
+	              372D4170
+	              72696C2D
+	              3834202A
+	              2A0D0A
+ 743:     -	095D  2A2A2A2A		DEFB	'*****************************',CR,LF
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A2A2A2A
+	              2A0D0A
+ 744:     -	097C  0D0A00  		DEFB	CR,LF,NULL
+ 745:				;
+ 746:				;
+ 747:				;
+ 749:				;********************************************************
+ 750:				;*							*
+ 751:				;*	disk i/o buffers for bdos file handler		*
+ 752:				;*							*
+ 753:				;********************************************************
+ 754:				;
+ 755:				;
+ 756:				;
+ 757:     -	F880          		.PHASE	SCRATCH
+ 758:				
+ 759:     -	F880 ..F8FF 00	DIRBUF:	DEFS	128		;scratch directory buffer
+ 760:     -	F900 ..FCFF 00	BIGBUF:	DEFS	1024
+ 761:				;
+ 762:				;
+ 763:     -	FD00          	DPHTAB	EQU	$
+ 764:				
+ 765:     -	FD00 ..FD0F 00		DEFS	16		;disk 0 disk parameter header
+ 766:     -	FD10 ..FD1E 00		DEFS	15		;disk 0 disk parameter block
+ 767:     -	FD1F ..FD24 00		DEFS	6		;disk 0 deblock parameters
+ 768:				
+ 769:     -	0025          	DPHLEN	EQU	$-DPHTAB	;length	of unit's parameter block
+ 770:				
+ 771:     -	FD25 ..FD34 00		DEFS	16		;disk 1 disk parameter header
+ 772:     -	FD35 ..FD43 00		DEFS	15		;disk 1 disk parameter block
+ 773:     -	FD44 ..FD49 00		DEFS	6		;disk 1 deblock parameters
+ 774:				
+ 775:     -	FD4A ..FD59 00		DEFS	16		;disk 2 disk parameter header
+ 776:     -	FD5A ..FD68 00		DEFS	15		;disk 2 disk parameter block
+ 777:     -	FD69 ..FD6E 00		DEFS	6		;disk 2 deblock parameters
+ 778:				
+ 779:     -	FD6F ..FD7E 00		DEFS	16		;disk 3 disk parameter header
+ 780:     -	FD7F ..FD8D 00		DEFS	15		;disk 3 disk parameter block
+ 781:     -	FD8E ..FD93 00		DEFS	6		;disk 3 deblock parameters
+ 782:				;
+ 783:				;
+ 784:				;
+ 785:				;
+ 786:     -	FD94          	NEW	EQU	$
+ 787:     -	FD94 ..FD94 00	SECTOR:	DEFS	1		;bios sector number
+ 788:     -	FD95 ..FD95 00	TRACK:	DEFS	1		;bios track number
+ 789:     -	FD96 ..FD96 00	DRIVE:	DEFS	1		;bios disk number
+ 790:     -	FD97 ..FD98 00	POINTR:	DEFS	2		;bios dma pointer
+ 791:				;
+ 792:				;
+ 793:     -	FD99          	HOST	EQU	$
+ 794:     -	FD99 ..FD99 00	HSTSEC:	DEFS	1		;host sector number
+ 795:     -	FD9A ..FD9A 00	HSTTRK:	DEFS	1		;host track number
+ 796:     -	FD9B ..FD9B 00	HSTDSK:	DEFS	1		;host disk number
+ 797:     -	FD9C ..FD9D 00	HSTPTR:	DEFS	2
+ 798:				;
+ 799:     -	FD9E ..FD9F 00	HSTDPH:	DEFS	2		;host disk parameter pointer
+ 800:				;
+ 801:     -	FDA0          	NEXT	EQU	$
+ 802:     -	FDA0 ..FDA0 00	NXTSEC:	DEFS	1		;next sector number
+ 803:     -	FDA1 ..FDA1 00	NXTTRK:	DEFS	1		;next track number
+ 804:				;
+ 805:     -	FDA2 ..FDA2 00	RCOUNT:	DEFS	1		;unalloc rec cnt
+ 806:     -	FDA3 ..FDA3 00	SECTMP:	DEFS	1		;host equiv of sector#
+ 807:     -	FDA4 ..FDA4 00	RDACT:	DEFS	1		;read buffer active flag
+ 808:     -	FDA5 ..FDA5 00	WRTACT:	DEFS	1		;write buffer active flag
+ 809:     -	FDA6 ..FDA6 00	DIR:	DEFS	1		;1 if read operation
+ 810:				;
+ 811:     -	FDA7 ..FDA7 00	OLDDSK:	DEFS	1		;current drive# for single disk mode
+ 812:				;
+ 813:     -	FDA8 ..FDA9 00	DPHPTR:	DEFS	2		;selected drive's dph pointer
+ 814:				;
+ 815:				;
+ 816:				;
+ 817:     -	FDAA          	FREEMEM	EQU	$		;free memory for alv/csv allocation
+ 818:				;
+ 819:     -	0EA9          		.DEPHASE
+ 820:				;
+ 821:				;
+ 822:				;
+ 823:     -	0EA9          		END
+
+
+
+Statistics:
+
+     4	passes
+     0	jr promotions
+   260	symbols
+  3457	bytes
+
+
+
+Symbol Table:
+
+AL0            =19        25
+AL1            =1A        26
+ALLOC           ED97      60823
+ALLOCAT         EC55      60501
+ALV            =0E        14
+ATARI          =70        112
+ATROUT         =50        80
+BANKSW         =52        82
+BASE           =D400      54272
+BDOS           =DC00      56320
+BELL           =07        7
+BERR2           C2        194
+BERROR          BA        186
+BIGBUF          F900      63744
+BIOSTK         =EA8F      60047
+BLM            =13        19
+BOOT            EA59      59993
+BOOTAB          EA83      60035
+BSH            =12        18
+CBIOS          =EA00      59904
+CCP            =D400      54272
+CDMUX          =57        87
+CENTRON        =20        32
+CKS            =1B        27
+CMOUT2          F7A2      63394
+CNOUT2          F865      63589
+COLDCB          F3        243
+COMCTL          EA36      59958
+COMINIT         F7EF      63471
+COMINP          F738      63288
+COMOUT          F79A      63386
+COMSTAT         F715      63253
+CONIN           F842      63554
+CONIN2          F84F      63567
+CONOUT          F855      63573
+CONST           F82D      63533
+CONST2          F83B      63547
+CR             =0D        13
+CSV            =0C        12
+CTC0           =80        128
+CTC1           =81        129
+CTC2           =82        130
+CTC3           =83        131
+CTCVEC         =FF10      65296
+DATB2           F7CF      63439
+DATBIT          F7C6      63430
+DBAUD          =F754      63316
+DBIT            F765      63333
+DD5IN           ECB1      60593 (public)
+DD8IN           ECA0      60576 (public)
+DEBLK2          EE15      60949
+DEBLOCK         EDF0      60912
+DIR             FDA6      64934
+DIRBF          =08        8
+DIRBUF          F880      63616
+DISKDVR        =F00F      61455
+DISKO2          EEA2      61090
+DISKO3          EEA8      61096
+DISKO4          EEBB      61115
+DISKO5          EEC8      61128
+DISKO6          EEDA      61146
+DISKOP          EE7E      61054
+DMODE          =F750      63312
+DO128           EE6A      61034
+DOIT            EE75      61045
+DOIT2           EE7C      61052
+DPB            =0A        10
+DPHLEN         =25        37
+DPHPTR          FDA8      64936
+DPHTAB         =FD00      64768
+DRIVE           FD96      64918
+DRM            =17        23
+DSKAUX         =06        6
+DSKDRV         =01        1
+DSKMSG          EF52      61266
+DSKOP          =00        0
+DSKPTR         =04        4
+DSKSEC         =03        3
+DSKSTS         =08        8
+DSKTRK         =02        2
+DSM            =15        21
+DTR            =55        85
+DUMMY           EB16      60182
+DUMMYSYMBOL     01        1 (command line -D)
+EXITBIT         F7DB      63451
+EXM            =14        20
+FIVTAB          ED06      60678 (public)
+FLAGS          =24        36
+FLUSH           EE2F      60975
+FREEMEM        =FDAA      64938
+FREPTR          EC6A      60522
+GETID          =03        3
+GETSEC         =01        1
+GOCPM           EADE      60126
+GOTOHL          EA58      59992
+HOME            EB18      60184
+HOST           =FD99      64921
+HOSTCMP         EE1B      60955
+HSTDPH          FD9E      64926
+HSTDSK          FD9B      64923
+HSTPTR          FD9C      64924
+HSTSEC          FD99      64921
+HSTTRK          FD9A      64922
+IBAUD          =EA6C      60012 (public)
+IDBUFF         =49        73
+IIOBYT          EA86      60038 (public)
+INDXCLR        =56        86
+INDXSET        =54        84
+IOBYTE         =03        3
+IOCB           =40        64
+IVEC            EA09      59913
+LATCH          =30        48
+LF             =0A        10
+LIST            EFC0      61376
+LVEC            EA0F      59919
+MONITOR        =F000      61440
+MOVE            EB08      60168
+MULT            EC6C      60524
+MULT2           EC71      60529
+MULT3           EC75      60533
+NEW            =FD94      64916
+NTRACKS        =23        35
+NTRKSA          EC9C      60572 (public)
+NTRKSB          EC9D      60573 (public)
+NTRKSC          EC9E      60574 (public)
+NTRKSD          EC9F      60575 (public)
+NULL           =00        0
+NXTSEC          FDA0      64928
+NXTTRK          FDA1      64929
+OFF            =1D        29
+OLDDSK          FDA7      64935
+ONEDSK          EEF0      61168 (public)
+ONESC2          89        137
+ONESC3          A1        161
+ONESC4          CA        202
+ONESC5          DD        221
+ONESECT         80        128
+OUTCHR          EFA2      61346
+OUTNUM          EF9F      61343
+OVEC            EA0C      59916
+OVRLAY         =F700      63232
+PARAL2          EFE7      61415
+PARALLEL        EFE6      61414
+PARMTAB        =ECA0      60576
+PCHECK          F725      63269
+PCHK2           F732      63282
+PDIG1           EFAC      61356
+PDIG2           EFBA      61370
+PDIG3           EFBE      61374
+PDIGIT          EFAA      61354
+PHSEC2          EDE7      60903
+PHYSECT         EDE2      60898
+PMSG            EF48      61256
+POINTR          FD97      64919
+PRINTER        =EFC0      61376 (public)
+PROMPT          EF8A      61322
+PUTDEC          EF8E      61326
+PUTSEC         =02        2
+RATEA           EA8B      60043 (public)
+RATEB           EA8C      60044 (public)
+RATEC           EA8D      60045 (public)
+RATED           EA8E      60046 (public)
+RCOUNT          FDA2      64930
+RDACT           FDA4      64932
+RDENTRY         EA3D      59965
+RDYMSG          EF67      61287
+READ1           ED30      60720
+READ2           ED3E      60734
+READ3           ED49      60745
+READ4           ED59      60761
+READDB          ED18      60696
+READHST         EE47      60999
+REINIT          F7EA      63466
+REP5            EF26      61222
+REP5A           EF30      61232
+REP5B           EF36      61238
+REP6            EF42      61250
+REPORT          EEF1      61169
+RXDATA          EA35      59957
+RXDAV           EA37      59959
+RXTEMP         =F76A      63338
+SBAUD          =F780      63360
+SBIT            F74E      63310
+SBIT2           F75E      63326
+SCRATCH        =F880      63616
+SD5IN           ECD3      60627 (public)
+SD8IN           ECC2      60610 (public)
+SDSK2           EB45      60229
+SDSK3           EB5E      60254
+SDSK3A          EB7A      60282
+SDSK3B          EB7E      60286
+SDSK4           EBDC      60380
+SDSK4A          EBEB      60395
+SDSK4B          EBF3      60403
+SDSK7           EC11      60433
+SDSK8           EC22      60450
+SDSK8A          EC3E      60478
+SECLEN         =21        33
+SECMSK         =20        32
+SECTAB          ECE4      60644 (public)
+SECTMP          FDA3      64931
+SECTOR          FD94      64916
+SECTRAN         EB29      60201
+SELDISK         EB36      60214
+SELENTRY        EA38      59960
+SERIAL          EFCA      61386
+SERIN          =50        80
+SERL2           EFCD      61389
+SEROUT         =51        81
+SETDMA          EB24      60196
+SETNFMT         EC7C      60540
+SETSECT         EB1F      60191
+SETTRACK        EB1A      60186
+SHFCNT         =1F        31
+SIXTAB          ECEC      60652 (public)
+SMODE          =F77C      63356
+SNTRACKS        EC7E      60542
+SPSAVE          EA8F      60047
+SPT            =10        16
+SSTK            EA45      59973
+STARBIT         F7BE      63422
+STOPBIT         F7D2      63442
+STRAN2          EB34      60212
+STRKS2          EC97      60567
+STRKS3          EC98      60568
+STROBE         =53        83
+SWAP            EF7F      61311
+SYSRAM         =FF00      65280
+TPA            = 100      256
+TRACK           FD95      64917
+TSTRDY         =00        0
+TXMASK          EA33      59955 (public)
+UNAL2           EDB3      60851
+UNAL3           EDBD      60861
+UNAL4           EDCD      60877
+UNALOC          EDA2      60834
+WBOOT           EA91      60049
+WBOOT2          EAB9      60089
+WBOOT3          EAD0      60112
+WBOOTAB         EAF6      60150
+WD179X         =40        64
+WRALL          =00        0
+WRDIR          =01        1
+WRITE1          ED74      60788
+WRITEDB         ED5E      60766
+WRITEHST        EE5C      61020
+WRTACT          FDA5      64933
+WRTENTRY        EA42      59970
+WRTMSG          EF71      61297
+WRUAL          =02        2
+XBIT            F77A      63354
+XBIT1           F788      63368
+XBIT2           F791      63377
+XLT            =00        0
+XONXOF          EFD6      61398 (public)
+ZOOP            F808      63496
+ZOOP2           F812      63506
+ZOOP3           F814      63508
+next           =FDA0      64928
+unal5           EDE0      60896

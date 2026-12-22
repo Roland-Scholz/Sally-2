@@ -101,6 +101,16 @@ call :compile %MODULE% DUMMYSYMBOL
 if not %ERRORLEVEL%==0 goto error
 move %OUTPUT_DIR%\%MODULE%*.* %OUTPUT_DIR%\CPM
 
+rem ****************************************************
+rem * compile ATRBIOS
+rem ****************************************************
+set ASM_EXTENSION=MAC
+set MODULE=atrbios
+call :compile %MODULE% DUMMYSYMBOL
+if not %ERRORLEVEL%==0 goto error
+move %OUTPUT_DIR%\%MODULE%*.* %OUTPUT_DIR%\CPM
+
+
 ECHO Success!!
 goto ende
 
